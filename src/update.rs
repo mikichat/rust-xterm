@@ -15,6 +15,9 @@ const REPO: &str = "mikichat/rust-xterm";
 const RELEASE_API: &str = "https://api.github.com/repos/mikichat/rust-xterm/releases/latest";
 /// Only asset URLs under this prefix are accepted.
 const DOWNLOAD_PREFIX: &str = "https://github.com/mikichat/rust-xterm/releases/download/";
+/// Redirects to the newest release's page; not limited like the API.
+const LATEST_PAGE: &str = "https://github.com/mikichat/rust-xterm/releases/latest";
+const TAG_PAGE_PREFIX: &str = "https://github.com/mikichat/rust-xterm/releases/tag/";
 const ACCEPT_HEADER: &str = "Accept: application/vnd.github+json";
 const USER_AGENT_HEADER: &str = "User-Agent: ShellStation-update-check";
 /// Folder under %TEMP% where downloaded update files go.
@@ -88,10 +91,68 @@ pub fn check_in_background(ctx: egui::Context) -> Receiver<UpdateStatus> {
 
 /// Runs curl and decides the status. Blocking; called only from the background thread.
 fn check_now(current: &str) -> UpdateStatus {
-    match fetch_latest_json() {
+    let from_api = match fetch_latest_json() {
         Ok(json) => status_from_json(&json, current),
         Err(detail) => UpdateStatus::Failed(format!("{ERR_FAILED}: {detail}")),
+    };
+    if !matches!(from_api, UpdateStatus::Failed(_)) {
+        return from_api;
     }
+    // The API answers only 60 anonymous requests an hour per address, and an
+    // office address shared by many people runs out. The release page's
+    // "latest" redirect has no such limit, so it is asked next.
+    match fetch_latest_redirect() {
+        Ok(url) => status_from_redirect(&url, current).unwrap_or(from_api),
+        Err(_) => from_api,
+    }
+}
+
+/// Where `https://github.com/<repo>/releases/latest` redirects to, e.g.
+/// `https://github.com/<repo>/releases/tag/v0.2.17`. Err holds a short reason.
+fn fetch_latest_redirect() -> Result<String, String> {
+    let mut cmd = Command::new(curl_program());
+    cmd.args([
+        "-s",
+        "-o",
+        "NUL",
+        "-w",
+        "%{redirect_url}",
+        "--max-time",
+        "10",
+        "-H",
+        USER_AGENT_HEADER,
+        LATEST_PAGE,
+    ]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("curl을 실행할 수 없습니다 ({e})"))?;
+    if !out.status.success() {
+        return Err(exit_detail(out.status));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Reads the redirect of the "latest release" page. The downloads are named by
+/// the fixed pattern build-installer.bat uploads. None when the redirect is not
+/// a release tag of this repository.
+pub(crate) fn status_from_redirect(url: &str, current: &str) -> Option<UpdateStatus> {
+    let tag = url.trim().strip_prefix(TAG_PAGE_PREFIX)?;
+    if tag.is_empty() || tag.contains('/') || parse_version(tag).is_none() {
+        return None;
+    }
+    let version = tag.strip_prefix('v').unwrap_or(tag).to_string();
+    if !is_newer(&version, current) {
+        return Some(UpdateStatus::UpToDate);
+    }
+    let download = |kind: &str| Some(format!("{DOWNLOAD_PREFIX}{tag}/{}", asset_name(&version, kind)));
+    Some(UpdateStatus::Newer(Release {
+        setup_url: download("setup"),
+        portable_url: download("portable"),
+        url: url.trim().to_string(),
+        version,
+    }))
 }
 
 /// `C:\Windows\System32\curl.exe` when it exists, otherwise `curl.exe` from PATH.
@@ -562,6 +623,34 @@ mod tests {
             status_from_json(not_a_version, "0.2.9"),
             UpdateStatus::Failed("릴리스 정보를 읽을 수 없습니다".to_string())
         );
+    }
+
+    #[test]
+    fn update_status_from_the_latest_page_redirect() {
+        let url = "https://github.com/mikichat/rust-xterm/releases/tag/v0.2.17";
+        let Some(UpdateStatus::Newer(r)) = status_from_redirect(url, "0.2.16") else { panic!("newer expected") };
+        assert_eq!(r.version, "0.2.17");
+        assert_eq!(r.url, url);
+        assert_eq!(
+            r.setup_url.as_deref(),
+            Some("https://github.com/mikichat/rust-xterm/releases/download/v0.2.17/SimpleXterm-0.2.17-setup-x64.exe")
+        );
+        assert!(r.portable_url.as_deref().is_some_and(is_download_url));
+        assert_eq!(status_from_redirect(url, "0.2.17"), Some(UpdateStatus::UpToDate));
+        // No redirect (empty), another repository or a tag that is not a version: unusable.
+        assert_eq!(status_from_redirect("", "0.2.16"), None);
+        assert_eq!(status_from_redirect("https://github.com/other/repo/releases/tag/v9.0.0", "0.2.16"), None);
+        assert_eq!(status_from_redirect("https://github.com/mikichat/rust-xterm/releases/tag/nightly", "0.2.16"), None);
+        assert_eq!(status_from_redirect("https://github.com/mikichat/rust-xterm/releases/tag/v1.0.0/x", "0.2.16"), None);
+    }
+
+    /// Asks GitHub for real; run by hand: cargo test live_update_check -- --ignored
+    #[test]
+    #[ignore]
+    fn live_update_check() {
+        let url = fetch_latest_redirect().expect("curl runs");
+        assert!(status_from_redirect(&url, "0.0.1").is_some(), "redirect was {url:?}");
+        assert!(!matches!(check_now("0.0.1"), UpdateStatus::Failed(_)));
     }
 
     #[test]
