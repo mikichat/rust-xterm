@@ -1,0 +1,14 @@
+# Build output
+/target/
+# Installer output from build-installer.bat
+/dist/
+# Debug screenshots made with --screenshot (regenerable)
+/shots/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# Temporary files from the investigation work — notes, not part of the program.
+/dump*.txt
+/scan_tmp.py
+/.craft-anything.tmp-*

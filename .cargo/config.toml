@@ -1,0 +1,11 @@
+# libssh2 (used by the SFTP file sidebar) is built with Windows' CNG crypto.
+# Its ECDH/ECDSA support is off unless this is defined; without it modern
+# OpenSSH servers that only offer curve25519/ECDH key exchange fail with
+# "Unable to exchange encryption keys".
+# Link the C runtime statically so the installed exe does not need the
+# Visual C++ Redistributable (vcruntime140.dll) on the target PC.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+CFLAGS_x86_64_pc_windows_msvc = "/DLIBSSH2_ECDSA_WINCNG"

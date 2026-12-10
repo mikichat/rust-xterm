@@ -1,0 +1,756 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "session file section",
+      "group": "sessions",
+      "value": "Bookmarks / Bookmarks_N",
+      "source": "function 0x8dfd14 (bookmark writer); strings Bookmarks, Bookmarks_0 at 0x8e0431"
+    },
+    {
+      "name": "session folder key",
+      "group": "sessions",
+      "value": "SubRep",
+      "source": "string 0x8e048c; read by sub_8e0290"
+    },
+    {
+      "name": "session icon key",
+      "group": "sessions",
+      "value": "ImgNum",
+      "source": "string 0x8e048c; read by sub_8e0290"
+    },
+    {
+      "name": "session field separator",
+      "group": "sessions",
+      "value": "%",
+      "source": "string constants 0x993f44 and 0x993f50 (type code #109#0% then % between fields); live MobaXterm.ini session lines"
+    },
+    {
+      "name": "ssh session prefix",
+      "group": "sessions",
+      "value": " #109#0%",
+      "source": "string 0x993f50; live MobaXterm.ini"
+    },
+    {
+      "name": "semicolon escape",
+      "group": "sessions",
+      "value": "__PTVIRG__",
+      "source": "string 0x993f2c"
+    },
+    {
+      "name": "ssh default port",
+      "group": "ssh",
+      "value": 22,
+      "source": "form data 0x14520b0"
+    },
+    {
+      "name": "ssh port min",
+      "group": "ssh",
+      "value": 1,
+      "source": "form data 0x14520b0"
+    },
+    {
+      "name": "ssh port max",
+      "group": "ssh",
+      "value": 65535,
+      "source": "form data 0x14520b0"
+    },
+    {
+      "name": "blank username uses windows user",
+      "group": "ssh",
+      "value": true,
+      "source": "form data 0x1451c00"
+    },
+    {
+      "name": "scrollback lines",
+      "group": "terminal",
+      "value": 360000,
+      "unit": "lines",
+      "source": "form data 0x14010c0"
+    },
+    {
+      "name": "scrollback min",
+      "group": "terminal",
+      "value": 60,
+      "unit": "lines",
+      "source": "form data 0x14010c0"
+    },
+    {
+      "name": "font size",
+      "group": "terminal",
+      "value": 10,
+      "unit": "pt",
+      "source": "function 0x8f125c (settings loader); INI key \"FontHeight2\" at 0x8f4030, default 10",
+      "evidence": [
+        "ev_e5087f2201418d496352210c2b56938893a3dfb4a332022996d8bdada9f333e0",
+        "ev_cc3076f089209052642807cb60fd07e84b8af5a24d5d8ba9d199d4d25bcc9a73"
+      ]
+    },
+    {
+      "name": "font size min",
+      "group": "terminal",
+      "value": 6,
+      "unit": "pt",
+      "source": "form data 0x144df40"
+    },
+    {
+      "name": "font size max",
+      "group": "terminal",
+      "value": 120,
+      "unit": "pt",
+      "source": "form data 0x144df40"
+    },
+    {
+      "name": "terminal type",
+      "group": "terminal",
+      "value": "xterm-256color",
+      "source": "form data 0x1400e40"
+    },
+    {
+      "name": "backspace sends",
+      "group": "controls",
+      "value": "DEL (0x7F)",
+      "estimated": true
+    },
+    {
+      "name": "paste using right-click",
+      "group": "controls",
+      "value": true,
+      "estimated": true
+    },
+    {
+      "name": "copy on select",
+      "group": "controls",
+      "value": true,
+      "estimated": true
+    },
+    {
+      "name": "session stopped keys",
+      "group": "terminal",
+      "value": "Enter closes tab, r restarts",
+      "source": "strings 0x989080"
+    },
+    {
+      "name": "main background",
+      "group": "look",
+      "value": "#141414",
+      "source": "capture/window.png"
+    },
+    {
+      "name": "terminal background",
+      "group": "look",
+      "value": "#1c1c1c",
+      "source": "capture/window.png"
+    },
+    {
+      "name": "header colour",
+      "group": "look",
+      "value": "#323232",
+      "source": "capture/window.png"
+    },
+    {
+      "name": "active sidebar marker",
+      "group": "look",
+      "value": "#ff8300",
+      "source": "capture/window.png"
+    },
+    {
+      "name": "terminal font face",
+      "group": "look",
+      "value": "MobaFont",
+      "source": "function 0x8f125c (settings loader); INI key \"Font2\" at 0x8f3f58, default \"MobaFont\" at 0x8f3f44; size key \"FontHeight2\" at 0x8f4030, default 10",
+      "estimated": true,
+      "evidence": [
+        "ev_95602c91ea1e7a4440675553ac4dffca18cd0b21edb595ecbe1fdd33b02ab1a4",
+        "ev_e5087f2201418d496352210c2b56938893a3dfb4a332022996d8bdada9f333e0",
+        "ev_cc3076f089209052642807cb60fd07e84b8af5a24d5d8ba9d199d4d25bcc9a73"
+      ],
+      "note": "MobaFont is a font file the original ships (based on Bitstream Vera Sans Mono). The rebuild cannot copy that file, so it only names the font in the settings window; the terminal itself draws with D2Coding (see the next entry)."
+    },
+    {
+      "name": "terminal font face in the rebuild",
+      "group": "look",
+      "value": "D2Coding",
+      "source": "own choice, requested by the person; the file assets/fonts/D2Coding-Ver1.3.2-20180524-all.ttc is bundled and embedded in the program",
+      "evidence": [
+        "ev_efa896f0cd07e068a6fdd6af21645fbc300e5ca9b18e5270e81a56b096a2239b"
+      ],
+      "note": "D2Coding Ver 1.3.2 (2018-05-24, NAVER), copied unchanged from the D2CodingAll folder (8,454,044 bytes, SHA-256 3722c0295b77510e969003241e12cdbffe27e30e80f3c73137439d18e23b9bdb), license SIL Open Font License 1.1. It is a true monospace font: all 95 printable ASCII characters are one cell wide (500/1000 em) and all 11,172 Hangul syllables are exactly two cells wide (1000/1000 em), so the terminal grid stays aligned with Korean text."
+    },
+    {
+      "name": "terminal font choices",
+      "group": "look",
+      "value": "D2Coding, Consolas, Courier New",
+      "source": "own choice, the fonts the program can draw with; the first one is the default",
+      "note": "A name that is not on this list is refused when the settings are read, so the terminal always has a font to draw with. The name is still stored under the original's key \"Font2\" and the size under \"FontHeight2\"."
+    },
+    {
+      "name": "terminal palette",
+      "group": "look",
+      "value": "Black=30,30,30 BoldBlack=128,128,128 Red=255,96,96 BoldRed=255,128,128 Green=14,177,108 BoldGreen=24,237,147 Yellow=190,190,18 BoldYellow=222,220,18 Blue=18,150,190 BoldBlue=27,186,233 Magenta=255,77,255 BoldMagenta=255,125,255 Cyan=84,204,239 BoldCyan=142,221,244 White=204,204,204 BoldWhite=204,204,204 ForegroundColour=236,236,236 BackgroundColour=30,30,30 CursorColour=180,180,192",
+      "source": "string table 0x8f40f0-0x8f4344 read with native_bytes_show (evidence ev_0fca187014bd32cd4d5c3d8ab7566849d59c861f4d69d962781b8053bc5df5f8, ev_d48c213fd3c4b0ccca5c33b864d1434c991e5264e479bdac76e31944d9ad2e61, ev_7b7128ba0277929b6b338f46137115b6427643c4799b232ca1da6851a6680e22, ev_9f806f804701b39fc3c5524a73ce2aaf26bb2e653d3d1235030f9430bd39c10f); same table in the live MobaXterm.ini [Colors] section"
+    },
+    {
+      "name": "palette section",
+      "group": "look",
+      "value": "Colors",
+      "source": "string 0x8f4118; live MobaXterm.ini [Colors] section"
+    },
+    {
+      "name": "palette value format",
+      "group": "look",
+      "value": "R,G,B as text",
+      "source": "string table 0x8f40f0-0x8f4344; live MobaXterm.ini [Colors] section"
+    },
+    {
+      "name": "sidebar width",
+      "group": "look",
+      "value": 290,
+      "unit": "px",
+      "source": "capture/window.png"
+    },
+    {
+      "name": "window size",
+      "group": "look",
+      "value": "1348x852",
+      "unit": "px",
+      "source": "capture/window.png"
+    },
+    {
+      "name": "font pixels per point",
+      "group": "look",
+      "value": 1.5,
+      "unit": "px/pt",
+      "source": "capture/window.png (8.3 px per character, 17.7 px per row at the 10 pt default)"
+    },
+    {
+      "name": "address book entry types",
+      "group": "sessions",
+      "value": "one SSH address book drives both the terminal and the SFTP browser",
+      "source": "function 0x9939dc (session-type table: no SFTP entry type)"
+    },
+    {
+      "name": "legacy file transfer line",
+      "group": "sessions",
+      "value": " #sftp#0% is read as an SSH entry",
+      "source": "own design (rebuild reads old sessions files)"
+    },
+    {
+      "name": "session folder separator",
+      "group": "sessions",
+      "value": "\\",
+      "source": "live MobaXterm.ini sessions file: a nested SubRep joins the folder levels with a backslash, e.g. SubRep=2.<name>\\SBC_CB (evidence ev_3e06ee09aef71caa58648eb8e8fb3a0e2620c32f622218e727a25e1b0fc063cd)"
+    },
+    {
+      "name": "empty folder section",
+      "group": "sessions",
+      "value": "[Bookmarks_N] with SubRep and ImgNum=41, no entries",
+      "source": "live MobaXterm.ini sessions file: section [Bookmarks_7] has SubRep and ImgNum=41 and no entries (evidence ev_3e06ee09aef71caa58648eb8e8fb3a0e2620c32f622218e727a25e1b0fc063cd)"
+    },
+    {
+      "name": "folder name max length",
+      "group": "sessions",
+      "value": 64,
+      "estimated": true,
+      "note": "own choice: 1 to 64 characters after trimming; backslash, [, ] and = are not allowed in a folder name, because the backslash separates the levels"
+    },
+    {
+      "name": "folder delete moves sessions to",
+      "group": "sessions",
+      "value": "the folder above",
+      "estimated": true,
+      "note": "own design: deleting a folder removes it and its subfolders; the sessions in them move to the folder above, and no session is deleted"
+    },
+    {
+      "name": "session drag and drop",
+      "group": "sessions",
+      "value": "the dropped session moves to the folder it is dropped on",
+      "estimated": true,
+      "note": "own design: a session dragged onto a folder row, onto another session row (that row's folder), or onto the header or the empty space below the list (the top level); a drop onto the folder the session is already in does nothing"
+    },
+    {
+      "name": "terminal foreground",
+      "group": "look",
+      "value": "236,236,236",
+      "source": "string 0x8f4320 (ForegroundColour); live MobaXterm.ini [Colors] section"
+    },
+    {
+      "name": "terminal background colour",
+      "group": "look",
+      "value": "30,30,30",
+      "source": "function 0x8bc8f0 (colour table); BackgroundColour default 30,30,30",
+      "evidence": [
+        "ev_0fca187014bd32cd4d5c3d8ab7566849d59c861f4d69d962781b8053bc5df5f8",
+        "ev_cc3076f089209052642807cb60fd07e84b8af5a24d5d8ba9d199d4d25bcc9a73"
+      ],
+      "note": "The rebuild paints it as #1e1e1e."
+    },
+    {
+      "name": "cursor colour",
+      "group": "look",
+      "value": "180,180,192",
+      "source": "string 0x8f4344 (CursorColour); live MobaXterm.ini [Colors] section"
+    },
+    {
+      "name": "file size column",
+      "group": "files",
+      "value": "kilobytes rounded up",
+      "estimated": true
+    },
+    {
+      "name": "first connection to a server",
+      "group": "ssh",
+      "value": "remember its key; refuse if it changes later",
+      "source": "settings help text 0x142706d"
+    },
+    {
+      "name": "find in terminal",
+      "group": "terminal",
+      "value": "a find box that searches the whole history and shows the match count",
+      "source": "menu item 'Find in terminal' at 0x146b4ed, handler name Findinterminal1Click at 0x95d1ab (evidence ev_15182ea21771971c88041ee4607d3440871b7b051d9664049b324e6bad24b969)",
+      "evidence": [
+        "ev_9741167dba7aa086b48c0e62a3d585366b301bf4c27e0e43ee648d251790926a",
+        "ev_62159125b161bb81cdb9ad12b870846bc1386c96d4209c73630489403e8e7ff3"
+      ]
+    },
+    {
+      "name": "find shortcut",
+      "group": "terminal",
+      "value": "Ctrl+F",
+      "source": "own design (the original's item exists; its key was not read)"
+    },
+    {
+      "name": "find match row numbering",
+      "group": "terminal",
+      "value": "counted from the oldest history line; row 0 is the first line that scrolled off the screen",
+      "source": "own design"
+    },
+    {
+      "name": "multi execution mode",
+      "group": "terminal",
+      "value": "types what you write into every open terminal",
+      "source": "tooltip at 0x1460ba9: 'Multi-execution mode: commands are typed to all terminals (use Ctrl+Shift+Insert to paste)'",
+      "evidence": [
+        "ev_b6b7a296b7f9b5a7e4c642cfce17072e6fed05f88e9d7d8d88bdb72c96e63aea",
+        "ev_f9dc0406848062b00e6ebad85f0677b48b53bba1a9bfe56a9baf6af603dc7b0d",
+        "ev_4b7ec2b54e611e6843d11a39e78ba8cec7666c5814a1e18527213696904382e6"
+      ]
+    },
+    {
+      "name": "multi execution shortcut",
+      "group": "terminal",
+      "value": "Ctrl+Shift+M",
+      "source": "own design"
+    },
+    {
+      "name": "password is never broadcast",
+      "group": "terminal",
+      "value": "a password typed at a login prompt goes to that terminal only",
+      "source": "own design"
+    },
+    {
+      "name": "paste to all terminals",
+      "group": "terminal",
+      "value": "Ctrl+Shift+Insert",
+      "source": "tooltip at 0x1460ba9 names Ctrl+Shift+Insert to paste",
+      "evidence": [
+        "ev_4b7ec2b54e611e6843d11a39e78ba8cec7666c5814a1e18527213696904382e6"
+      ]
+    },
+    {
+      "name": "paste delay setting key",
+      "group": "terminal",
+      "value": "MobaPasteDelay",
+      "source": "string 0x8bc768, read by sub_8b9f40 at 0x8ba62f, 0x8ba65c, 0x8ba671, 0x8ba699, 0x8ba6f6",
+      "evidence": [
+        "ev_b0be32163d4219248134276cdfd440c6e36a836235ca7af198bbee7c5f7d0b15",
+        "ev_34de26ea91364ad9ddd0c2f7ff999db1d5398977f8b5d6d1d85e333718207da6",
+        "ev_c967fccce2d1167632f3e041084d8c980dd0289c1fccfde52cf53a4518852094"
+      ]
+    },
+    {
+      "name": "paste delay",
+      "group": "terminal",
+      "value": "Auto (item 0), no delay (item 1), 10 ms (item 2), 20 ms (item 3), 30 ms (item 4), 40 ms (item 5), 50 ms (item 6), 60 ms (item 7), 70 ms (item 8), 80 ms (item 9), 90 ms (item 10), 100 ms (item 11), 200 ms (item 12), 360 ms (item 13)",
+      "source": "function 0x8b9f40 (settings loader) and 0x8ba680 (drop-down writer); the original keeps the chosen item by its place in the list, and Auto is the first one; drop-down text at 0x144ea68: Auto, no delay, 10 ms .. 100 ms, 200 ms, 360 ms",
+      "unit": "drop-down item",
+      "evidence": [
+        "ev_3a4ec269e8e5af2c83f76db19e9729a25bbf9cab087a29e9c8bdd4c1f6152a49",
+        "ev_14109d9d1cca02d64bccc3dda3b4af2e97a803de1211e77749d7c722df961841",
+        "ev_f5d3865aead151971b5a9f32948000c3b1537d42a44f42085c483ce357a5e29b"
+      ],
+      "note": "The number that stands behind the space in the drop-down text goes into the INI key \"MobaPasteDelay\"; \"Auto\" and \"no delay\" write nothing, so the delay is 0. The rebuild keeps the place of the item instead of the number, the same way the original does."
+    },
+    {
+      "name": "paste delay default",
+      "group": "terminal",
+      "value": "Auto",
+      "unit": "ms",
+      "estimated": true,
+      "source": "function 0x8b9f40 (settings loader); the drop-down starts on \"Auto\" (ItemIndex 0), so the INI key \"MobaPasteDelay\" (0x8bc768) is not written",
+      "evidence": [
+        "ev_c967fccce2d1167632f3e041084d8c980dd0289c1fccfde52cf53a4518852094",
+        "ev_1a797c5de89c2fca892e9201ee7782bb21fdfac6ce85bd3e0ca4ed65470c4fda",
+        "ev_536a74cb2872025a1098f43ba1fafaeaa4d14cad89392e0312259a8ac37ccd47"
+      ],
+      "note": "Auto means no pause, so the rebuild uses 0 ms."
+    },
+    {
+      "name": "terminal logging",
+      "group": "terminal",
+      "value": "every terminal writes the bytes it receives to <program>-<time>.log in a logs folder beside the settings; a restart keeps writing to the same file",
+      "source": "setting name LogTerminalActivity at 0x8f4a78 read by sub_8f125c at 0x8f125c; original can copy all terminal activity to a text file",
+      "evidence": [
+        "ev_51b2c0f7afbbf2dc9f6705088152d207880241680e3337e81b327cc60105b092",
+        "ev_32eecfb37310cb3ddb6b7b63053b14f5ecd551fb457f2eb90ae063e166de6ab7",
+        "ev_e337bdd4dbbadaaadd6039b39e69dfa30d05663eb5c64bfcdf907bdb02b795b6",
+        "ev_856d78a61c393ab4dadbf7bd4025a694ad97839227d8fc21d37320438da6d59d"
+      ]
+    },
+    {
+      "name": "log file format",
+      "group": "terminal",
+      "value": "raw bytes, so the colour and cursor codes are kept",
+      "source": "own design"
+    },
+    {
+      "name": "queued paste lines keep their terminal",
+      "group": "terminal",
+      "value": "a queued line goes to the terminal it was pasted into, even after the person changes tab",
+      "source": "own design"
+    },
+    {
+      "name": "terminal font name key",
+      "group": "terminal",
+      "value": "Font2",
+      "source": "function 0x8f125c (settings loader); the key table at 0x8f3f58",
+      "evidence": [
+        "ev_95602c91ea1e7a4440675553ac4dffca18cd0b21edb595ecbe1fdd33b02ab1a4",
+        "ev_cc3076f089209052642807cb60fd07e84b8af5a24d5d8ba9d199d4d25bcc9a73"
+      ]
+    },
+    {
+      "name": "terminal font height key",
+      "group": "terminal",
+      "value": "FontHeight2",
+      "source": "function 0x8f125c (settings loader); the key at 0x8f4030",
+      "evidence": [
+        "ev_e5087f2201418d496352210c2b56938893a3dfb4a332022996d8bdada9f333e0",
+        "ev_cc3076f089209052642807cb60fd07e84b8af5a24d5d8ba9d199d4d25bcc9a73"
+      ]
+    },
+    {
+      "name": "log can be turned on while the terminal runs",
+      "group": "terminal",
+      "value": true,
+      "source": "rebuild behaviour; the original has the setting LogTerminalActivity (0x8f4a78) read in 0x8f125c",
+      "evidence": [
+        "ev_e337bdd4dbbadaaadd6039b39e69dfa30d05663eb5c64bfcdf907bdb02b795b6",
+        "ev_856d78a61c393ab4dadbf7bd4025a694ad97839227d8fc21d37320438da6d59d"
+      ],
+      "note": "The original can copy the terminal activity to a text file. The rebuild writes every byte the terminal shows into a file in its logs folder and shows the path under the terminal."
+    },
+    {
+      "name": "logging setting key",
+      "group": "terminal",
+      "value": "LogTerminalActivity",
+      "source": "string at 0x8f4a78, read by the settings loader at 0x8f125c",
+      "evidence": [
+        "ev_e337bdd4dbbadaaadd6039b39e69dfa30d05663eb5c64bfcdf907bdb02b795b6",
+        "ev_856d78a61c393ab4dadbf7bd4025a694ad97839227d8fc21d37320438da6d59d"
+      ]
+    },
+    {
+      "name": "a plain paste goes to",
+      "group": "terminal",
+      "value": "the terminal in front only",
+      "estimated": true
+    },
+    {
+      "name": "a broadcast paste goes to",
+      "group": "terminal",
+      "value": "every open terminal, the one in front included, each exactly once",
+      "source": "the Ctrl+Shift+Insert help above; evidence ev_4b7ec2b54e611e6843d11a39e78ba8cec7666c5814a1e18527213696904382e6"
+    },
+    {
+      "name": "a typed keystroke with multi-execution on goes to",
+      "group": "terminal",
+      "value": "every open terminal, each exactly once",
+      "source": "the multi-execution help above; evidence ev_b6b7a296b7f9b5a7e4c642cfce17072e6fed05f88e9d7d8d88bdb72c96e63aea"
+    },
+    {
+      "name": "a password leaves its terminal",
+      "group": "terminal",
+      "value": "never",
+      "estimated": true
+    },
+    {
+      "name": "a password is recognised from the prompt alone",
+      "group": "terminal",
+      "value": "yes, the file browser is only needed to keep it",
+      "estimated": true
+    },
+    {
+      "name": "a slow paste sends the lines",
+      "group": "terminal",
+      "value": "the first line at once, every line after it waits for the delay",
+      "estimated": true
+    },
+    {
+      "name": "the multi-execution shortcut reaches the shell",
+      "group": "terminal",
+      "value": "no",
+      "estimated": true
+    },
+    {
+      "name": "terminal cell width",
+      "group": "terminal",
+      "value": 0.5,
+      "unit": "em per cell",
+      "source": "measured from the bundled font file: head.unitsPerEm = 1000, hmtx advance 500 for every printable ASCII character, 1000 for every Hangul syllable (11172 syllables from U+AC00 to U+D7A3); the box-drawing block U+2500..U+257F is complete (128 glyphs)",
+      "note": "Latin, digits, symbols and box drawing take one cell; a Hangul syllable takes two cells."
+    },
+    {
+      "name": "terminal layout modes",
+      "group": "terminal",
+      "value": "Single terminal mode, 2 terminals mode (vertical split), 2 terminals mode (horizontal split), 4 terminals mode",
+      "source": "the four captions of the original's View menu: 0x146b93b, 0x146b9c9, 0x146ba60, 0x146baec",
+      "evidence": [
+        "ev_c06bea7fea5f530b90fdbe538e0bbc0850ac771035225564b2b83a4178dd653b",
+        "ev_33701a22f9aa4588d90e5e7a74614dc4e938b659fa7b13a61135c18c590059c1"
+      ]
+    },
+    {
+      "name": "split mode menu",
+      "group": "terminal",
+      "value": "the View menu, as radio items so that one mode is shown at a time",
+      "source": "the menu item Display1 with the caption View at 0x146b8e1; the four items carry GroupIndex 2 at 0x146b959, 0x146b9ec, 0x146ba85, 0x146bafd",
+      "evidence": [
+        "ev_33701a22f9aa4588d90e5e7a74614dc4e938b659fa7b13a61135c18c590059c1"
+      ]
+    },
+    {
+      "name": "split mode menu item names",
+      "group": "terminal",
+      "value": "Singleterminalmode1, N2terminalsmodeverticalsplit1, N2terminalsmodehorizontalsplit1, N4terminalsmode1",
+      "source": "the original's menu data at 0x146b91e, 0x146b9a3, 0x146ba38, 0x146bad2"
+    },
+    {
+      "name": "split mode handlers",
+      "group": "terminal",
+      "value": "BtnSplitNoClick, BtnSplitVertClick, BtnSplitHorizClick, BtnSplit4Click",
+      "source": "the OnClick entries of the four menu items at 0x146b987, 0x146ba1a, 0x146bab3, 0x146bb2b; the code of the first two is at 0x009bda1c and 0x009bdd58",
+      "evidence": [
+        "ev_aee7ed8493b12537a65a3c6ffafa4e6ef3a1260ce6a48944e7c18c335325d11e",
+        "ev_1f237fc6f50e9eafe2096fcb6f71dc8e0efd4f9f3400fb71c9087a5756ffcd60",
+        "ev_1eb45d5fa3b241ba5c57684adf7f56b1f6405600831ab679cc858df2457538ec"
+      ]
+    },
+    {
+      "name": "split direction naming",
+      "group": "terminal",
+      "value": "a vertical split puts the two terminals side by side, a horizontal split puts them one above the other",
+      "source": "the original's own component names: the vertical divider SplitVertHaut (0x145e10b) with the panels PanHautGauche (left) and PanHautDroite (right), the horizontal divider SplitHoriz (0x145e019) with PanHaut (top) and PanBas (bottom)",
+      "evidence": [
+        "ev_2ee3d089c3b4a9df7160852212747b0fa6f68bdcd88155fa2d48e09efc3f32d9",
+        "ev_c06bea7fea5f530b90fdbe538e0bbc0850ac771035225564b2b83a4178dd653b"
+      ]
+    },
+    {
+      "name": "four terminal layout",
+      "group": "terminal",
+      "value": "a 2x2 grid: PanHautGauche (top left), PanHautDroite (top right), PanBasGauche (bottom left), PanBasDroite (bottom right)",
+      "source": "the original's form data at 0x145e353, 0x145e162, 0x145e619, 0x145e809",
+      "evidence": [
+        "ev_6e3c61c291cd5bfcd6c08b2ba80e730fb3613a86468be1d634f2d525365233d9",
+        "ev_97b97333e8271be7154c59b864828a23009bfed67c08cb15184cc62172a8d21a"
+      ]
+    },
+    {
+      "name": "split dividers in the original",
+      "group": "terminal",
+      "value": "three splitter controls: SplitHoriz (horizontal, height 6, crVSplit cursor, alBottom), SplitVertHaut and SplitVertBas (vertical, alRight); every one of them can be dragged and calls SplitModeResize",
+      "source": "the original's form data at 0x145e00d and 0x145e5b7",
+      "evidence": [
+        "ev_6e3c61c291cd5bfcd6c08b2ba80e730fb3613a86468be1d634f2d525365233d9",
+        "ev_97b97333e8271be7154c59b864828a23009bfed67c08cb15184cc62172a8d21a"
+      ]
+    },
+    {
+      "name": "split mode storage in the original",
+      "group": "terminal",
+      "value": "a field of the main window at offset 0xe828, at runtime only; the mode is not saved in any settings file",
+      "source": "the handler BtnSplitNoClick at 0x009bda1c writes 0 into the field at offset 0xe828 and BtnSplitVertClick at 0x009bdd58 writes a value into it; the program's stored strings hold no Moba*Split* key, only the window controls SplitHoriz, SplitVertHaut, SplitVertBas and SplitModeResize",
+      "evidence": [
+        "ev_aee7ed8493b12537a65a3c6ffafa4e6ef3a1260ce6a48944e7c18c335325d11e",
+        "ev_1f237fc6f50e9eafe2096fcb6f71dc8e0efd4f9f3400fb71c9087a5756ffcd60",
+        "ev_85feaba2220fa0dfd321caf1594c3087866400760f0f6c8616fa1672288dcf93",
+        "ev_935aa3608b5df297c7cb2d77ead4ce43fb08a77d16fcd15e9661c69c68b7cbfb",
+        "ev_c5bbe00274fde6f99c3cc44231e758147d01191997b5a0113b4fd1dbc4591cfe"
+      ],
+      "note": "The field is read as the number of terminals in split mode; the numbers the other handlers write into it were not read."
+    },
+    {
+      "name": "split mode numbers in the rebuild",
+      "group": "terminal",
+      "value": "0 = one terminal, 1 = vertical split, 2 = horizontal split, 3 = four terminals",
+      "estimated": true,
+      "note": "The rebuild's own numbering (SplitMode::to_number in app/src/split.rs). The original holds the mode itself in a runtime field and saves no number, so no list of numbers was read from it."
+    },
+    {
+      "name": "split mode setting key in the rebuild",
+      "group": "terminal",
+      "value": "split_mode",
+      "source": "the rebuild's own settings file (settings.json), written by Settings::save and read by Settings::load in app/src/app.rs"
+    },
+    {
+      "name": "split mode is remembered between runs",
+      "group": "terminal",
+      "value": true,
+      "estimated": true,
+      "note": "The rebuild saves the mode in its own settings file. The original does not: it keeps the mode at runtime only and starts again in single-terminal mode."
+    },
+    {
+      "name": "the tab in front goes into",
+      "group": "terminal",
+      "value": "the first pane; the other panes take the remaining tabs in reading order (left to right, then top to bottom)",
+      "estimated": true,
+      "note": "The rebuild's own rule (Split::set_tabs in app/src/split.rs), so that a split never hides the terminal the user is working in. The original asks GetIndiceFromTermNum (0x009608d8) for the pane of the terminal that was clicked."
+    },
+    {
+      "name": "a split pane without a terminal",
+      "group": "terminal",
+      "value": "stays empty",
+      "estimated": true
+    },
+    {
+      "name": "split mode menu in the rebuild",
+      "group": "terminal",
+      "value": "the 보기 메뉴의 화면 분할 — the 화면 분할 submenu of the 보기 (View) menu; the 분할 button in the toolbar opens the same list",
+      "estimated": true,
+      "note": "The rebuild's own design, made to match the original, which keeps its four radio items in its View menu (caption View at 0x146b8e1) and has a Split button in its toolbar. The four items carry the Korean labels and show the original's caption as their hover text."
+    },
+    {
+      "name": "split divider in the rebuild",
+      "group": "terminal",
+      "value": "a 6 px bar is drawn between the panes and taken out of the area, so the panes and the bar still fill it: one bar in the two-terminal modes, one in each direction in the 2x2 grid; the bar can be grabbed and dragged by the user",
+      "estimated": true,
+      "note": "The bar follows the mouse: its middle sits under the pointer, so it cannot run away from it. Neither pane may become smaller than 40 px. The original draws three splitter controls the user can drag; the rebuild's bar is 6 px, the size of the original's horizontal splitter (form data at 0x145e00d)."
+    },
+    {
+      "name": "the split divider can be dragged",
+      "group": "terminal",
+      "value": true,
+      "estimated": true,
+      "note": "The bar follows the mouse: its middle sits under the pointer, so it cannot run away from it. The place of the dividers is kept while the program runs. The original's splitters can be moved (their OnMoved event is SplitModeResize)."
+    },
+    {
+      "name": "the focused split pane takes the keys",
+      "group": "terminal",
+      "value": "the pane with the focus; the other panes are drawn with a hollow cursor",
+      "estimated": true
+    },
+    {
+      "name": "focused split pane border",
+      "group": "look",
+      "value": "1 px border in #ff8300 around the pane that has the keyboard focus; the other panes have no border",
+      "estimated": true,
+      "note": "The rebuild's own design; the original does not mark the focused pane. #ff8300 is the accent colour the sidebar already uses for the active tab marker (see the \"active sidebar marker\" entry)."
+    },
+    {
+      "name": "the smallest a pane may become",
+      "group": "terminal",
+      "value": 40,
+      "unit": "px",
+      "estimated": true,
+      "note": "The rebuild's own rule (MIN_SPLIT_PANE_PX in app/src/app.rs): a pane that is dragged smaller than this could not show a usable terminal."
+    },
+    {
+      "name": "where the place of the dividers is kept",
+      "group": "terminal",
+      "value": "it is kept while the program runs, in the Split struct, and is not saved to any settings file",
+      "estimated": true,
+      "note": "Like the original, whose splitter positions are kept at runtime only. The rebuild keeps the share of the width and the share of the height in Split::pos (app/src/split.rs); only the split mode itself is saved, under the key split_mode, and the program still starts with one terminal (Settings::at_start)."
+    },
+    {
+      "name": "multi execution toolbar button",
+      "group": "terminal",
+      "value": "다중 실행",
+      "source": "the original's toolbar button BtnMultiExecL at 0x9597d0",
+      "evidence": [
+        "ev_037d4b156c2eab1b1c05d3a140cd9fd2adce2fee60be7e58d92c716117144b1e"
+      ],
+      "note": "the button sits between the split button and the settings button; clicking it turns the mode on and off"
+    },
+    {
+      "name": "multi execution toolbar button while it is on",
+      "group": "look",
+      "value": "the icon keeps the accent colour #ff8300 and a 1 px line in #ff8300 is drawn around the button",
+      "estimated": true,
+      "note": "the original changes its picture instead (Form1.Im16)"
+    },
+    {
+      "name": "multi execution exit item",
+      "group": "terminal",
+      "value": "다중 실행 모드 종료",
+      "source": "the original's menu item sBitBtn16 with the caption \"Exit multi-execution mode\" at 0x1460ce3",
+      "evidence": [
+        "ev_22ab2cccfdd69bc74735e595aef4ab58485e7d3c777592f63df22b7f64c7dd7a",
+        "ev_984d299e1b6ae70b23a9b23463ea3e1f0bf5f658916ed467b2fcca371c88bf29"
+      ],
+      "note": "the item is only shown while the mode is on"
+    },
+    {
+      "name": "multi execution label over the terminal",
+      "group": "look",
+      "value": "a banner in #ff8300 is drawn in a strip above the terminal area while the mode is on; the terminal starts below the strip, so its first line stays free",
+      "estimated": true,
+      "note": "the original draws a label named sLabel2 with the same meaning over the border of the terminal (its caption at 0x1460ba9, evidence ev_b5c3331f3f2c7094158394069ccf001d8e724b4c87192f4625ec13f8d3020aaf)"
+    },
+    {
+      "name": "multi execution sign in a split pane",
+      "group": "look",
+      "value": "each pane whose terminal is running gets the sign ⇉ N in its bottom right corner, N being the number of terminals that receive what is typed",
+      "estimated": true,
+      "note": "the rebuild's own addition; the original has no such sign"
+    },
+    {
+      "name": "a plain paste with multi-execution on goes to",
+      "group": "terminal",
+      "value": "the terminal in front only",
+      "source": "the original's help sentence at 0x1460ba9, which says the commands are typed to all terminals and the paste needs Ctrl+Shift+Insert",
+      "evidence": [
+        "ev_b6b7a296b7f9b5a7e4c642cfce17072e6fed05f88e9d7d8d88bdb72c96e63aea"
+      ],
+      "note": "before this round the rebuild sent a plain paste to every terminal while the mode was on"
+    },
+    {
+      "name": "a mouse report goes to",
+      "group": "terminal",
+      "value": "the terminal under the mouse only",
+      "estimated": true,
+      "note": "the rebuild's own rule; a mouse report belongs to the terminal that was clicked, not to the other ones"
+    },
+    {
+      "name": "the terminal in front gets the bytes",
+      "group": "terminal",
+      "value": "always, even when they are sent to the other terminals as well",
+      "estimated": true,
+      "note": "before this round the terminal being typed in did not receive the broadcast bytes; that was a bug"
+    },
+    {
+      "name": "multi execution banner text",
+      "group": "terminal",
+      "value": "다중 실행 모드: 입력한 명령이 모든 터미널로 전송됩니다 (붙여넣기는 Ctrl+Shift+Insert)",
+      "estimated": true,
+      "note": "The rebuild's own wording of the label the original draws over the terminal; the original's own sentence is at 0x1460ba9 (evidence ev_b5c3331f3f2c7094158394069ccf001d8e724b4c87192f4625ec13f8d3020aaf)."
+    },
+    {
+      "name": "multi execution sign text",
+      "group": "terminal",
+      "value": "⇉",
+      "estimated": true,
+      "note": "The sign that marks a pane of a split as one of the receivers. The number behind it is the number of terminals that receive what is typed."
+    }
+  ]
+}
