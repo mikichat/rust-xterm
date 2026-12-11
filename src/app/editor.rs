@@ -23,6 +23,8 @@ pub(super) struct Editor {
     command: String,
     /// SSH jump host ("user@host:port"), empty for a direct connection.
     jump: String,
+    /// The jump host's SSH port, shown in its own field beside the host.
+    jump_port: u16,
     /// Login password typed in the editor; only kept to be encrypted.
     password: String,
     save_password: bool,
@@ -51,6 +53,7 @@ impl Editor {
             key_file: String::new(),
             command: String::new(),
             jump: String::new(),
+            jump_port: DEFAULT_SSH_PORT,
             password: String::new(),
             save_password: false,
             saved_key: None,
@@ -76,7 +79,7 @@ impl Editor {
                 e.user = user.clone();
                 e.key_file = key_file.clone();
                 e.command = command.clone();
-                e.jump = jump.clone();
+                (e.jump, e.jump_port) = split_jump(jump);
                 // Only whether a password is saved is read here; it is
                 // decrypted when the session connects.
                 if !user.is_empty() {
@@ -157,10 +160,7 @@ impl Editor {
                 } else {
                     String::new()
                 };
-                let jump = self.jump.trim().to_string();
-                if !jump.is_empty() && crate::sftp::parse_jump(&jump).is_none() {
-                    return Err("점프 호스트 형식이 올바르지 않습니다. 예: admin@gateway:22".into());
-                }
+                let jump = join_jump(&self.jump, self.jump_port)?;
                 if self.save_password && user.is_empty() {
                     return Err("비밀번호를 저장하려면 사용자 이름을 입력하세요.".into());
                 }
@@ -204,6 +204,39 @@ impl Editor {
             self.saved_jump_key.as_deref(),
         )
     }
+}
+
+/// Splits a saved jump host into the editor's two fields:
+/// "admin@gw:2222" → ("admin@gw", 2222), "gw" → ("gw", 22). Text that does
+/// not parse is shown as it is, so the user can fix it.
+fn split_jump(jump: &str) -> (String, u16) {
+    match crate::sftp::parse_jump(jump.trim()) {
+        Some((user, host, port)) => (user.map_or(host.clone(), |u| format!("{u}@{host}")), port),
+        None => (jump.to_string(), DEFAULT_SSH_PORT),
+    }
+}
+
+/// Joins the jump host field and its port field into the saved form
+/// "user@host:port" (":22" is left out). A port typed into the host field
+/// itself wins, as it does for the remote host.
+fn join_jump(text: &str, port: u16) -> Result<String, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(String::new());
+    }
+    let Some((user, host, typed_port)) = crate::sftp::parse_jump(text) else {
+        return Err("점프 호스트 형식이 올바르지 않습니다. 예: admin@gateway".into());
+    };
+    let port_in_text = text.rsplit_once('@').map_or(text, |(_, rest)| rest).contains(':');
+    let port = if port_in_text { typed_port } else { port };
+    if port == 0 {
+        return Err("점프 호스트 포트는 1..=65535 범위여야 합니다.".into());
+    }
+    let mut out = user.map_or(host.clone(), |u| format!("{u}@{host}"));
+    if port != DEFAULT_SSH_PORT {
+        out.push_str(&format!(":{port}"));
+    }
+    Ok(out)
 }
 
 /// Saves, keeps or removes one password in the vault.
@@ -398,8 +431,11 @@ impl App {
                             ui.add(
                                 egui::TextEdit::singleline(&mut ed.jump)
                                     .desired_width(300.0)
-                                    .hint_text(hint("선택 사항: 사용자@게이트웨이:포트")),
+                                    .hint_text(hint("선택 사항: 사용자@게이트웨이")),
                             );
+                            ui.label("포트");
+                            ui.add_enabled(!ed.jump.trim().is_empty(), egui::DragValue::new(&mut ed.jump_port).range(1..=65535))
+                                .on_hover_text("점프 호스트의 SSH 포트 (기본값 22)");
                         });
                         if !ed.jump.trim().is_empty() {
                             password_row(ui, "점프 비밀번호", &mut ed.jump_password, &mut ed.save_jump_password, ed.saved_jump_key.is_some());
@@ -610,5 +646,32 @@ mod tests {
         ed.password = "pw".into();
         ed.specify_user = false;
         assert_eq!(ed.build().unwrap_err(), "비밀번호를 저장하려면 사용자 이름을 입력하세요.");
+    }
+
+    /// The jump host's port has its own field: it is saved with the host,
+    /// a port typed into the host field wins, and 22 is left out.
+    #[test]
+    fn editor_jump_port_field() {
+        let mut ed = Editor::new(EditKind::Ssh);
+        ed.host = "10.1.0.5".into();
+        assert_eq!(ed.jump_port, 22);
+        ed.jump = "admin@gw".into();
+        ed.jump_port = 2222;
+        let s = ed.build().unwrap();
+        let SessionKind::Ssh { jump, .. } = &s.kind else { panic!("expected SSH") };
+        assert_eq!(jump, "admin@gw:2222");
+        ed.jump_port = 22;
+        let SessionKind::Ssh { jump, .. } = ed.build().unwrap().kind else { panic!() };
+        assert_eq!(jump, "admin@gw", "the default port is not written");
+        ed.jump = "gw:2200".into();
+        ed.jump_port = 2222;
+        let SessionKind::Ssh { jump, .. } = ed.build().unwrap().kind else { panic!() };
+        assert_eq!(jump, "gw:2200", "a port typed into the host field wins");
+
+        // A saved session opens with the port in its own field.
+        let back = Editor::from_session(0, &s);
+        assert_eq!((back.jump.as_str(), back.jump_port), ("admin@gw", 2222));
+        assert_eq!(split_jump("gw"), ("gw".to_string(), 22));
+        assert_eq!(split_jump("bad host"), ("bad host".to_string(), 22), "unreadable text is kept to be fixed");
     }
 }
