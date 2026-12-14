@@ -1243,7 +1243,9 @@ impl App {
         // colour, the same colour the sidebar uses for the active tab.
         if let Some(pane) = focus_pane {
             if let Some(rect) = rects.get(pane) {
-                ui.painter().rect_stroke(*rect, 0.0, Stroke::new(1.0_f32, theme::ACCENT), egui::StrokeKind::Inside);
+                // Grey, like the tab in front, while another program has the focus.
+                let win_focused = ui.ctx().input(|i| i.viewport().focused).unwrap_or(true);
+                ui.painter().rect_stroke(*rect, 0.0, Stroke::new(1.0_f32, theme::tab_accent(win_focused)), egui::StrokeKind::Inside);
             }
         }
     }
@@ -1459,7 +1461,9 @@ impl App {
                     }
                     // The terminal in the pane the user types in shows a solid
                     // cursor; the other panes of a split show a hollow one.
-                    view.focused = focus_tab == Some(a);
+                    // While another program has the focus, no pane takes the
+                    // typing, so every cursor is hollow.
+                    view.focused = focus_tab == Some(a) && ui.ctx().input(|i| i.viewport().focused).unwrap_or(true);
                     let out = term::view(ui, t, view, &ViewOptions { request_focus: want_focus, ..opt });
                     // This terminal took the keyboard focus. The flag is kept
                     // until the tab is no longer borrowed.

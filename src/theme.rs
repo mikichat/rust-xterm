@@ -67,7 +67,16 @@ pub fn TAB_IDLE() -> Color32 {
 /// The title of a tab that is not in front.
 #[allow(non_snake_case)]
 pub fn TAB_IDLE_TEXT() -> Color32 {
-    pick(Color32::from_rgb(0xc8, 0xc8, 0xc8), Color32::from_rgb(0x44, 0x44, 0x44))
+    pick(Color32::from_rgb(0x9a, 0x9a, 0x9a), Color32::from_rgb(0x60, 0x60, 0x60))
+}
+/// The bar on top of the tab in front: orange while this window has the
+/// focus, grey while another program has it, so the two states differ.
+pub fn tab_accent(window_focused: bool) -> Color32 {
+    if window_focused {
+        ACCENT
+    } else {
+        Color32::from_rgb(0x80, 0x80, 0x80)
+    }
 }
 /// Thin lines: tab outlines, the line under the tab bar.
 #[allow(non_snake_case)]

@@ -42,7 +42,11 @@ fn main() -> eframe::Result<()> {
     if screenshot.is_some() {
         // Open without taking focus and behind other windows, so a check never
         // gets in the way of what the person is doing.
-        viewport = viewport.with_active(false);
+        // SHELLSTATION_FOCUSED=1 takes the focus anyway, to capture how the
+        // window looks while it is the one the user works in.
+        if std::env::var_os("SHELLSTATION_FOCUSED").is_none() {
+            viewport = viewport.with_active(false);
+        }
         #[cfg(target_os = "windows")]
         {
             viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);

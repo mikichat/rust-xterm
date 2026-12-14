@@ -51,10 +51,18 @@ impl App {
         let mut lefts: Vec<f32> = Vec::with_capacity(self.tabs.len());
         let mut last_right = x;
 
-        let draw_tab = |x: f32, w: f32, active: bool, id: egui::Id, sense: Sense| -> (Rect, egui::Response) {
-            let r = Rect::from_min_max(pos2(x, bar.min.y + 3.0), pos2(x + w, bar.max.y));
+        // Whether this window is the one the user works in. While another
+        // program has the focus, the tab in front loses its orange bar.
+        let win_focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        // The tab in front: as tall as the bar, filled with the colour of the
+        // pane under it (so it joins the terminal), an accent bar on top and
+        // no line under it. The others are lower, greyer and dimmer.
+        let active_fill = |under_term: bool| if under_term { theme::TERM_BG() } else { theme::CONTENT_BG() };
+        let draw_tab = |x: f32, w: f32, active: bool, under_term: bool, id: egui::Id, sense: Sense| -> (Rect, egui::Response) {
+            let top = if active { bar.min.y + 1.0 } else { bar.min.y + 4.0 };
+            let r = Rect::from_min_max(pos2(x, top), pos2(x + w, bar.max.y));
             let slant = 8.0;
-            let fill = if active { theme::CONTENT_BG() } else { theme::TAB_IDLE() };
+            let fill = if active { active_fill(under_term) } else { theme::TAB_IDLE() };
             let pts = vec![
                 pos2(r.min.x, r.max.y),
                 pos2(r.min.x + slant, r.min.y),
@@ -62,12 +70,24 @@ impl App {
                 pos2(r.max.x, r.max.y),
             ];
             p.add(egui::Shape::convex_polygon(pts.clone(), fill, Stroke::new(1.0f32, theme::BORDER())));
+            if active {
+                p.line_segment(
+                    [pos2(r.min.x + slant - 1.0, r.min.y + 1.5), pos2(r.max.x - slant + 1.0, r.min.y + 1.5)],
+                    Stroke::new(3.0f32, theme::tab_accent(win_focused)),
+                );
+            }
             let resp = ui.interact(r, id, sense);
             (r, resp)
         };
+        // Where the tab in front stands, so the line under the bar leaves a
+        // gap there and the tab runs into the pane.
+        let mut active_span: Option<(f32, f32, Color32)> = None;
 
         // Home tab
-        let (r, resp) = draw_tab(x, 40.0, self.active.is_none(), ui.id().with("home_tab"), Sense::click());
+        let (r, resp) = draw_tab(x, 40.0, self.active.is_none(), false, ui.id().with("home_tab"), Sense::click());
+        if self.active.is_none() {
+            active_span = Some((r.min.x, r.max.x, active_fill(false)));
+        }
         theme::draw_icon(&p, Icon::House, Rect::from_center_size(r.center() + vec2(0.0, 1.0), vec2(16.0, 16.0)));
         if resp.on_hover_text("홈").clicked() {
             clicked = Some(None);
@@ -86,7 +106,11 @@ impl App {
             let tw = p.layout_no_wrap(label.clone(), font.clone(), theme::TEXT()).size().x;
             let w = (tw + 66.0).clamp(110.0, 280.0);
             let active = self.active == Some(i);
-            let (r, resp) = draw_tab(x, w, active, ui.id().with(("tab", i)), Sense::click_and_drag());
+            let under_term = matches!(self.tabs[i].body, Body::Term { .. });
+            let (r, resp) = draw_tab(x, w, active, under_term, ui.id().with(("tab", i)), Sense::click_and_drag());
+            if active {
+                active_span = Some((r.min.x, r.max.x, active_fill(under_term)));
+            }
             centers.push(r.center().x);
             lefts.push(r.min.x);
             last_right = r.max.x;
@@ -114,7 +138,7 @@ impl App {
                 egui::Align2::LEFT_CENTER,
                 &label,
                 font.clone(),
-                if active { theme::TEXT() } else { theme::TAB_IDLE_TEXT() },
+                if !active { theme::TAB_IDLE_TEXT() } else if under_term { theme::TERM_FG() } else { theme::TEXT() },
             );
             let xr = Rect::from_center_size(pos2(r.max.x - 18.0, r.center().y), vec2(14.0, 14.0));
             let xresp = ui.interact(xr, ui.id().with(("tabx", i)), Sense::click());
@@ -162,12 +186,15 @@ impl App {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         // New tab button
-        let (r, resp) = draw_tab(x + 4.0, 38.0, false, ui.id().with("plus_tab"), Sense::click());
+        let (r, resp) = draw_tab(x + 4.0, 38.0, false, false, ui.id().with("plus_tab"), Sense::click());
         theme::draw_icon(&p, Icon::Plus, Rect::from_center_size(r.center() + vec2(0.0, 1.0), vec2(14.0, 14.0)));
         if resp.on_hover_text("새 로컬 터미널 열기").clicked() {
             self.open_local(ctx);
         }
         p.line_segment([pos2(bar.min.x, bar.max.y - 0.5), pos2(bar.max.x, bar.max.y - 0.5)], Stroke::new(1.0f32, theme::BORDER()));
+        if let Some((l, r, fill)) = active_span {
+            p.line_segment([pos2(l + 1.0, bar.max.y - 0.5), pos2(r - 1.0, bar.max.y - 0.5)], Stroke::new(1.5f32, fill));
+        }
 
         if let Some(c) = clicked {
             self.active = c;
@@ -218,6 +245,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tab_in_front_shows_whether_the_window_has_the_focus() {
+        assert_eq!(theme::tab_accent(true), theme::ACCENT, "orange while this window has the focus");
+        let away = theme::tab_accent(false);
+        assert_ne!(away, theme::ACCENT, "another program has the focus: the bar turns grey");
+        assert!(away.r() == away.g() && away.g() == away.b(), "grey has no colour");
+    }
 
     #[test]
     fn dragging_a_tab_reorders_the_tabs() {
