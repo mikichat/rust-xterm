@@ -479,11 +479,13 @@ pub fn host_from_text(text: &str) -> Option<(String, u16, String)> {
 /// still be reached. The key exchange signs both sides' lists, so nobody in
 /// between can strip the modern ones. `PubkeyAcceptedKeyTypes` is the older
 /// name of the option, which OpenSSH 8.1 (Windows 10) also knows.
-pub const LEGACY_ALGORITHMS: [&str; 4] = [
+pub const LEGACY_ALGORITHMS: [&str; 5] = [
     "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1",
     "HostKeyAlgorithms=+ssh-rsa",
     "PubkeyAcceptedKeyTypes=+ssh-rsa",
     "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc",
+    // OpenSSH for Windows leaves hmac-sha1 out of its default MACs.
+    "MACs=+hmac-sha1,hmac-sha1-96",
 ];
 
 /// OpenSSH client arguments for a saved SSH session (see `App::open_session`).
@@ -648,7 +650,7 @@ mod tests {
     fn ssh_args_plain_host() {
         assert_eq!(
             ssh_args("10.0.0.1", 22, "", "", "", ""),
-            ["-p", "22", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "10.0.0.1"]
+            ["-p", "22", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "-o", "MACs=+hmac-sha1,hmac-sha1-96", "10.0.0.1"]
         );
     }
 
@@ -666,7 +668,7 @@ mod tests {
             ssh_args("h", 22, "bob", "C:\\keys\\id", "top", ""),
             [
                 "-p", "22", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o",
-                "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "-i", "C:\\keys\\id", "-t", "bob@h", "top"
+                "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "-o", "MACs=+hmac-sha1,hmac-sha1-96", "-i", "C:\\keys\\id", "-t", "bob@h", "top"
             ]
         );
     }
@@ -677,7 +679,7 @@ mod tests {
             ssh_args("h", 2022, "", "", "uptime", ""),
             [
                 "-p", "2022", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o",
-                "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "-t", "h", "uptime"
+                "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "-o", "MACs=+hmac-sha1,hmac-sha1-96", "-t", "h", "uptime"
             ]
         );
     }
@@ -700,6 +702,38 @@ mod tests {
         let lines: Vec<&str> = text.lines().map(str::trim).collect();
         for want in ["port 2222", "user root", "hostname 10.0.0.1"] {
             assert!(lines.contains(&want), "missing `{want}` in ssh -G output:\n{text}");
+        }
+    }
+
+    /// What an old Sun_SSH 1.1 server offers. Each list OpenSSH ends up with
+    /// (`ssh -G`, no connection) must share at least one name with it, or the
+    /// connection fails with "Unable to negotiate".
+    #[test]
+    fn ssh_args_reach_an_old_sun_ssh_server() {
+        let ssh = std::path::Path::new(r"C:\Windows\System32\OpenSSH\ssh.exe");
+        if !ssh.exists() {
+            return;
+        }
+        let offer = [
+            ("kexalgorithms", "gss-group1-sha1-x,diffie-hellman-group-exchange-sha1,diffie-hellman-group14-sha1,diffie-hellman-group1-sha1"),
+            ("hostkeyalgorithms", "ssh-rsa,ssh-dss"),
+            ("ciphers", "aes128-ctr,aes128-cbc,arcfour,3des-cbc,blowfish-cbc,aes192-ctr,aes192-cbc,aes256-ctr,aes256-cbc"),
+            ("macs", "hmac-md5,hmac-sha1,hmac-sha1-96,hmac-md5-96"),
+        ];
+        let out = std::process::Command::new(ssh)
+            .arg("-G")
+            .args(ssh_args("10.0.0.1", 6622, "root", "", "", ""))
+            .output()
+            .expect("run ssh.exe -G");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success(), "ssh -G failed: {}", String::from_utf8_lossy(&out.stderr));
+        for (key, server) in offer {
+            let ours = text
+                .lines()
+                .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(' ')))
+                .unwrap_or_else(|| panic!("no `{key}` in ssh -G output"));
+            let common = ours.split(',').any(|a| server.split(',').any(|b| a == b));
+            assert!(common, "{key}: ours {ours} / server {server}");
         }
     }
 
