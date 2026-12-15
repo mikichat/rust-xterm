@@ -473,6 +473,19 @@ pub fn host_from_text(text: &str) -> Option<(String, u16, String)> {
     Some((host, port, user))
 }
 
+/// Old algorithms OpenSSH no longer offers by default, added after its own
+/// list ("+"), so a modern server still uses the modern ones and an old one
+/// (offering only diffie-hellman-group1/14-sha1, ssh-rsa or CBC ciphers) can
+/// still be reached. The key exchange signs both sides' lists, so nobody in
+/// between can strip the modern ones. `PubkeyAcceptedKeyTypes` is the older
+/// name of the option, which OpenSSH 8.1 (Windows 10) also knows.
+pub const LEGACY_ALGORITHMS: [&str; 4] = [
+    "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1",
+    "HostKeyAlgorithms=+ssh-rsa",
+    "PubkeyAcceptedKeyTypes=+ssh-rsa",
+    "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc",
+];
+
 /// OpenSSH client arguments for a saved SSH session (see `App::open_session`).
 pub fn ssh_args(host: &str, port: u16, user: &str, key_file: &str, command: &str, jump: &str) -> Vec<String> {
     let mut args: Vec<String> = vec![
@@ -485,6 +498,10 @@ pub fn ssh_args(host: &str, port: u16, user: &str, key_file: &str, command: &str
         "-o".into(),
         "StrictHostKeyChecking=accept-new".into(),
     ];
+    for opt in LEGACY_ALGORITHMS {
+        args.push("-o".into());
+        args.push(opt.into());
+    }
     if !key_file.is_empty() {
         args.push("-i".into());
         args.push(key_file.into());
@@ -631,7 +648,7 @@ mod tests {
     fn ssh_args_plain_host() {
         assert_eq!(
             ssh_args("10.0.0.1", 22, "", "", "", ""),
-            ["-p", "22", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", "10.0.0.1"]
+            ["-p", "22", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "10.0.0.1"]
         );
     }
 
@@ -649,7 +666,7 @@ mod tests {
             ssh_args("h", 22, "bob", "C:\\keys\\id", "top", ""),
             [
                 "-p", "22", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o",
-                "StrictHostKeyChecking=accept-new", "-i", "C:\\keys\\id", "-t", "bob@h", "top"
+                "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "-i", "C:\\keys\\id", "-t", "bob@h", "top"
             ]
         );
     }
@@ -660,7 +677,7 @@ mod tests {
             ssh_args("h", 2022, "", "", "uptime", ""),
             [
                 "-p", "2022", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o",
-                "StrictHostKeyChecking=accept-new", "-t", "h", "uptime"
+                "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "-t", "h", "uptime"
             ]
         );
     }

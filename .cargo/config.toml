@@ -2,10 +2,13 @@
 # Its ECDH/ECDSA support is off unless this is defined; without it modern
 # OpenSSH servers that only offer curve25519/ECDH key exchange fail with
 # "Unable to exchange encryption keys".
+# LIBSSH2_KEX_SHA1_ENABLE, LIBSSH2_HMAC_SHA1_ENABLE and LIBSSH2_RSA_SHA1_ENABLE turn the old SHA-1 key exchanges, hmac-sha1 and ssh-rsa host keys back on
+# (diffie-hellman-group14/group1/group-exchange-sha1); old servers such as
+# Sun_SSH 1.1 offer nothing else. src/sftp.rs offers them after the modern ones.
 # Link the C runtime statically so the installed exe does not need the
 # Visual C++ Redistributable (vcruntime140.dll) on the target PC.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [env]
-CFLAGS_x86_64_pc_windows_msvc = "/DLIBSSH2_ECDSA_WINCNG"
+CFLAGS_x86_64_pc_windows_msvc = "/DLIBSSH2_ECDSA_WINCNG /DLIBSSH2_KEX_SHA1_ENABLE /DLIBSSH2_HMAC_SHA1_ENABLE /DLIBSSH2_RSA_SHA1_ENABLE"

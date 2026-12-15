@@ -219,10 +219,53 @@ fn connect_tcp(host: &str, port: u16) -> Result<TcpStream, OpenError> {
 
 /// SSH handshake over `tcp`, then the host key check for `host:port`.
 /// Returns the session (not logged in yet) and the key's SHA-256 fingerprint.
+/// The algorithms the file panel offers, newest first. The old ones at the end
+/// (SHA-1 key exchange, ssh-rsa host keys, CBC ciphers) reach old servers such
+/// as Sun_SSH 1.1 that offer nothing newer; a modern server still picks a
+/// modern one, as the client's order decides. Names this libssh2 build does not
+/// know are dropped before they are set.
+const PREFERRED: [(ssh2::MethodType, &str); 4] = [
+    (
+        ssh2::MethodType::Kex,
+        "curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,\
+         diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,\
+         diffie-hellman-group14-sha256,diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1",
+    ),
+    (
+        ssh2::MethodType::HostKey,
+        "ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256,ssh-rsa,ssh-dss",
+    ),
+    (
+        ssh2::MethodType::CryptCs,
+        "aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr,aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc",
+    ),
+    (
+        ssh2::MethodType::CryptSc,
+        "aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr,aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc",
+    ),
+];
+
+/// Keeps the names of `wanted` that `supported` lists, in `wanted`'s order.
+fn known_methods(wanted: &str, supported: &[&str]) -> String {
+    wanted.split(',').filter(|m| supported.contains(m)).collect::<Vec<_>>().join(",")
+}
+
+fn allow_legacy_algorithms(sess: &ssh2::Session) {
+    for (kind, wanted) in PREFERRED {
+        let Ok(supported) = sess.supported_algs(kind) else { continue };
+        let list = known_methods(wanted, &supported);
+        // A failure leaves libssh2's own list, which is no worse than before.
+        if !list.is_empty() {
+            let _ = sess.method_pref(kind, &list);
+        }
+    }
+}
+
 fn handshake(tcp: TcpStream, host: &str, port: u16) -> Result<(ssh2::Session, String), OpenError> {
     let mut sess = ssh2::Session::new().map_err(|e| OpenError::Failed(e.to_string()))?;
     sess.set_tcp_stream(tcp);
     sess.set_timeout(30_000);
+    allow_legacy_algorithms(&sess);
     sess.handshake().map_err(|e| OpenError::Failed(format!("SSH 핸드셰이크에 실패했습니다: {e}")))?;
 
     let fingerprint = sess
@@ -598,6 +641,51 @@ fn remove_tree(sftp: &ssh2::Sftp, path: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_algorithms_are_offered_after_the_new_ones() {
+        assert_eq!(known_methods("a,b,c", &["c", "a"]), "a,c", "order of the wish list, unknown names dropped");
+        assert_eq!(known_methods("x", &["a"]), "");
+        // This libssh2 build knows the old key exchange an old server needs.
+        let sess = ssh2::Session::new().unwrap();
+        let kex = sess.supported_algs(ssh2::MethodType::Kex).unwrap();
+        let list = known_methods(PREFERRED[0].1, &kex);
+        assert!(list.contains("diffie-hellman-group14-sha1"), "kex offered: {list}");
+        let first = list.split(',').next().unwrap();
+        assert!(!first.ends_with("sha1"), "a modern exchange comes first: {list}");
+    }
+
+    /// Handshake only (no login) with a real server:
+    /// set SHELLSTATION_PROBE=host:port, then cargo test probe_handshake -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn probe_handshake() {
+        let target = std::env::var("SHELLSTATION_PROBE").expect("SHELLSTATION_PROBE=host:port");
+        let tcp = TcpStream::connect(&target).expect("connect");
+        let mut sess = ssh2::Session::new().unwrap();
+        sess.set_tcp_stream(tcp);
+        sess.set_timeout(15_000);
+        allow_legacy_algorithms(&sess);
+        for (name, t) in [("kex", ssh2::MethodType::Kex), ("hostkey", ssh2::MethodType::HostKey), ("mac", ssh2::MethodType::MacCs)] {
+            println!("supported {name}: {:?}", sess.supported_algs(t));
+        }
+        // SHELLSTATION_PROBE_KEX / _HOSTKEY try one method alone.
+        if let Ok(k) = std::env::var("SHELLSTATION_PROBE_KEX") {
+            sess.method_pref(ssh2::MethodType::Kex, &k).unwrap();
+        }
+        if let Ok(k) = std::env::var("SHELLSTATION_PROBE_HOSTKEY") {
+            sess.method_pref(ssh2::MethodType::HostKey, &k).unwrap();
+        }
+        sess.handshake().expect("handshake");
+        for (name, t) in [
+            ("kex", ssh2::MethodType::Kex),
+            ("hostkey", ssh2::MethodType::HostKey),
+            ("cipher", ssh2::MethodType::CryptCs),
+            ("mac", ssh2::MethodType::MacCs),
+        ] {
+            println!("{name}: {:?}", sess.methods(t));
+        }
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
