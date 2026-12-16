@@ -675,7 +675,7 @@ impl App {
                     panel.ensure_connected(ctx);
                     self.side = SideTab::Files;
                 }
-                let mut body = self.start_term(LaunchSpec { program, args }, Some(panel), ctx);
+                let mut body = self.start_term(LaunchSpec::program(program, args), Some(panel), ctx);
                 if let Body::Term { auto_pw, .. } = &mut body {
                     *auto_pw = auto_logins(host, *port, user, jump);
                 }
@@ -683,7 +683,15 @@ impl App {
             }
             SessionKind::Shell(sh) => {
                 let (program, args) = sh.command();
-                self.start_term(LaunchSpec { program, args }, None, ctx)
+                self.start_term(LaunchSpec::program(program, args), None, ctx)
+            }
+            SessionKind::Serial(c) => {
+                if let Err(e) = c.check() {
+                    self.next_number -= 1;
+                    self.toast = e;
+                    return;
+                }
+                self.start_term(LaunchSpec::serial(c.clone()), None, ctx)
             }
         };
         self.tabs.push(Tab { number, title, renamed: false, session: s, body, want_focus: true, link: Link::default() });
@@ -719,6 +727,8 @@ impl App {
         };
         let (term, error) = match Terminal::spawn_with_log(&spec, 24, 80, self.settings.scrollback, ctx.clone(), log_path.clone()) {
             Ok(t) => (Some(t), None),
+            // A serial port's error already names the port and the reason.
+            Err(e) if spec.serial.is_some() => (None, Some(e)),
             Err(e) => (None, Some(format!("{} 실행을 시작할 수 없습니다: {e}", spec.program))),
         };
         Body::Term {
@@ -754,6 +764,19 @@ impl App {
             .cloned();
         if let Some(s) = by_name {
             self.open_session(s, ctx);
+        } else if let Some((port, baud)) = crate::serial::parse_quick(&q) {
+            // "COM3" or "COM3:9600": a serial port. A saved bookmark of the
+            // same port keeps its settings unless another speed was typed.
+            let saved = self.sessions.iter().find(|s| matches!(&s.kind, SessionKind::Serial(c) if c.port.eq_ignore_ascii_case(&port)));
+            let s = match saved {
+                Some(s) if !q.contains(':') => s.clone(),
+                _ => {
+                    let mut c = crate::serial::SerialConfig::new(&port);
+                    c.baud = baud;
+                    Session { name: c.display(), folder: String::new(), kind: SessionKind::Serial(c) }
+                }
+            };
+            self.open_session(s, ctx);
         } else if let Some((host, port, user)) = sessions::parse_quick_connect(&q) {
             // A saved bookmark for the same server keeps its key file and command.
             let s = match find_bookmark(&self.sessions, &host, port, &user) {
@@ -766,7 +789,7 @@ impl App {
             };
             self.open_session(s, ctx);
         } else {
-            self.toast = format!("형식을 읽을 수 없습니다: \"{q}\" — user@host 또는 user@host:port 형식으로 입력하세요.");
+            self.toast = format!("형식을 읽을 수 없습니다: \"{q}\" — user@host, user@host:port 또는 COM3:115200 형식으로 입력하세요.");
             return;
         }
         self.quick.clear();
@@ -874,6 +897,9 @@ impl App {
                 for l in auto_pw.iter_mut() {
                     l.sent = false;
                 }
+                // The old run goes first: a serial port can be opened by one
+                // terminal at a time.
+                *term = None;
                 let spawned =
                     Terminal::spawn_with_log(spec, 24, 80, scrollback, ctx.clone(), log_path);
                 match spawned {
@@ -1044,7 +1070,7 @@ impl App {
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.quick_connect(ctx);
                 }
-                r.on_hover_text("user@host 또는 user@host:port(또는 저장된 세션 이름)를 입력한 뒤 Enter 키를 누르세요");
+                r.on_hover_text("user@host, user@host:port, 시리얼 포트(COM3 또는 COM3:9600) 또는 저장된 세션 이름을 입력한 뒤 Enter 키를 누르세요");
                 ui.add_space(4.0);
 
                 let avail = ui.available_rect_before_wrap();
@@ -1691,10 +1717,7 @@ impl App {
                     *log_path = None;
                 } else if let Some(program) = spec.as_ref() {
                     // A new file, so the log holds only what comes after.
-                    let path = log_file_path(&LaunchSpec {
-                        program: program.clone(),
-                        args: Vec::new(),
-                    });
+                    let path = log_file_path(&LaunchSpec::program(program.clone(), Vec::new()));
                     if let Some(p) = t.start_log(path) {
                         *log_path = Some(p);
                     }
@@ -1946,6 +1969,11 @@ impl eframe::App for App {
             // For checking other screens in screenshot mode.
             match std::env::var("SHELLSTATION_DEMO").as_deref() {
                 Ok("editor") => self.editor = Some(Editor::new(EditKind::Ssh)),
+                Ok("serial") => {
+                    let mut e = Editor::new(EditKind::Ssh);
+                    e.switch_kind(EditKind::Serial);
+                    self.editor = Some(e);
+                }
                 // The first saved session selected in the sidebar, with its details box.
                 Ok("details") if !self.sessions.is_empty() => {
                     self.side = SideTab::Sessions;
@@ -2364,7 +2392,7 @@ fn ssh_program() -> Option<String> {
 fn find_bookmark(sessions: &[Session], host: &str, port: u16, user: &str) -> Option<usize> {
     sessions.iter().position(|s| match &s.kind {
         SessionKind::Ssh { host: h, port: p, user: u, .. } => h.eq_ignore_ascii_case(host) && *p == port && u == user,
-        SessionKind::Shell(_) => false,
+        SessionKind::Shell(_) | SessionKind::Serial(_) => false,
     })
 }
 
@@ -2389,7 +2417,7 @@ fn bookmark_index(sessions: &[Session], s: &Session) -> Option<usize> {
             SessionKind::Ssh { host, port, user, .. } => {
                 host == s_host && *port == s_port && user.trim().is_empty()
             }
-            SessionKind::Shell(_) => false,
+            SessionKind::Shell(_) | SessionKind::Serial(_) => false,
         }
     })
 }
@@ -2816,7 +2844,7 @@ mod tests {
                 assert_eq!(key_file, "key.pem");
                 assert_eq!(command, "uptime");
             }
-            SessionKind::Shell(_) => panic!("expected SSH session"),
+            _ => panic!("expected SSH session"),
         }
     }
 

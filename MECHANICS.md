@@ -17,7 +17,7 @@ Everything below is written in my own words; the rebuild's code is written from 
 | `;` inside values is escaped as | `__PTVIRG__` | string at 0x993f2c next to sub_9939dc |
 | Saving first deletes `Bookmarks`, `Bookmarks_1`… until one is missing, then rewrites the tree | loop | FUN_008e04b0 |
 
-Rebuild: same layout in its own `sessions.ini`. Local-shell sessions use an own code `" #shell#0%"` (estimated: the original's local-shell code was not read). `%` inside values is escaped as `__PCT__` (own choice).
+Rebuild: same layout in its own `sessions.ini`. Local-shell sessions use an own code `" #shell#0%"` (estimated: the original's local-shell code was not read), and serial sessions `" #serial#0%"` (own code, see "Added while building"). `%` inside values is escaped as `__PCT__` (own choice).
 
 ## SSH session form ("Basic SSH settings")
 | Field | Value | Source |
@@ -213,3 +213,4 @@ Rebuild decisions for the multi-execution mode:
 | Start screen list | the 10 sessions connected last (`recent` in settings.json), first two numbers of an IPv4 address shown as `*.*` | own design |
 | Renaming a folder | renames the subfolders with it, and their sessions move along | own design |
 | Dragging a session | a session dragged onto a folder row moves into that folder; onto another session row it moves into that row's folder; onto the 사용자 세션 header or the empty space under the last row it moves to the top level. A drop on the folder the session is already in changes nothing. The drop target is outlined in `#ff8300`, and the session's name follows the pointer while it is dragged. Single click, double click and the right-click menu of a session keep working | own design |
+| Serial port sessions | a third session type `시리얼` (editor, details box, quick connect `COM3` / `COM3:9600`). The terminal opens the port itself (no program): port, speed (default 115200, list 300..921600 or any number), data bits 5..8, parity 없음/홀수/짝수, stop bits 1/2, flow control 없음/XON/XOFF/RTS/CTS. Saved as ` #serial#0%port%speed%data%parity%stop%flow` (parity `N`/`O`/`E`, flow `none`/`xonxoff`/`rtscts`). One port is open in one tab at a time; a port in use and a missing port get their own messages. The original has serial sessions too, but its line format is not in the capture | own design |

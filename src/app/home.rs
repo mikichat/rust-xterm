@@ -115,6 +115,7 @@ impl App {
                 let icon = match s.kind {
                     SessionKind::Ssh { .. } => Icon::Ssh,
                     SessionKind::Shell(_) => Icon::Terminal,
+                    SessionKind::Serial(_) => Icon::Serial,
                 };
                 theme::draw_icon(ui.painter(), icon, Rect::from_center_size(rect.left_center() + vec2(20.0, 0.0), vec2(16.0, 16.0)));
                 let painter = ui.painter().with_clip_rect(rect.shrink(2.0));

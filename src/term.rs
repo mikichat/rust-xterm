@@ -16,13 +16,40 @@ pub const TERM_TYPE: &str = "xterm-256color";
 pub struct LaunchSpec {
     pub program: String,
     pub args: Vec<String>,
+    /// Set for a serial port session: the terminal opens the port itself and
+    /// no program is started (`program` then holds the port's name).
+    pub serial: Option<crate::serial::SerialConfig>,
+}
+
+impl LaunchSpec {
+    /// A program run in a pseudo console.
+    pub fn program(program: String, args: Vec<String>) -> LaunchSpec {
+        LaunchSpec { program, args, serial: None }
+    }
+
+    /// A serial port opened by the terminal.
+    pub fn serial(c: crate::serial::SerialConfig) -> LaunchSpec {
+        LaunchSpec { program: c.port.clone(), args: Vec::new(), serial: Some(c) }
+    }
+}
+
+/// What feeds the terminal: a program in a pseudo console, or a serial port.
+enum Backend {
+    Pty {
+        master: Box<dyn MasterPty + Send>,
+        child: Box<dyn Child + Send + Sync>,
+    },
+    Serial {
+        /// Asks the reader thread to stop and give the port back.
+        stop: Arc<AtomicBool>,
+        reader: Option<std::thread::JoinHandle<()>>,
+    },
 }
 
 pub struct Terminal {
     pub parser: Arc<Mutex<vt100::Parser<TerminalEvents>>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    master: Box<dyn MasterPty + Send>,
-    child: Box<dyn Child + Send + Sync>,
+    backend: Backend,
     reader_done: Arc<AtomicBool>,
     pub rows: u16,
     pub cols: u16,
@@ -91,23 +118,34 @@ impl Terminal {
         ctx: egui::Context,
         log_path: Option<PathBuf>,
     ) -> Result<Terminal, String> {
-        let pty = native_pty_system();
-        let pair = pty
-            .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
-            .map_err(|e| e.to_string())?;
-        let mut cmd = CommandBuilder::new(&spec.program);
-        for a in &spec.args {
-            cmd.arg(a);
-        }
-        cmd.env("TERM", TERM_TYPE);
-        if let Some(home) = dirs::home_dir() {
-            cmd.cwd(home);
-        }
-        let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
-        drop(pair.slave);
-        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let writer: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().map_err(|e| e.to_string())?));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (mut reader, writer, mut backend): (Box<dyn Read + Send>, Box<dyn Write + Send>, Backend) = match &spec.serial {
+            Some(c) => {
+                let port = c.open()?;
+                let reader = port.try_clone().map_err(|e| format!("{} 포트를 열 수 없습니다: {e}", c.port))?;
+                (Box::new(reader), Box::new(port), Backend::Serial { stop: stop.clone(), reader: None })
+            }
+            None => {
+                let pty = native_pty_system();
+                let pair = pty
+                    .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+                    .map_err(|e| e.to_string())?;
+                let mut cmd = CommandBuilder::new(&spec.program);
+                for a in &spec.args {
+                    cmd.arg(a);
+                }
+                cmd.env("TERM", TERM_TYPE);
+                if let Some(home) = dirs::home_dir() {
+                    cmd.cwd(home);
+                }
+                let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+                drop(pair.slave);
+                let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+                let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+                (reader, writer, Backend::Pty { master: pair.master, child })
+            }
+        };
+        let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(writer));
         let parser = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(
             rows,
             cols,
@@ -115,6 +153,7 @@ impl Terminal {
             TerminalEvents::default(),
         )));
         let reader_done = Arc::new(AtomicBool::new(false));
+        let is_serial = spec.serial.is_some();
         let title = Arc::new(Mutex::new(String::new()));
         let log = match log_path {
             Some(p) => LogFile::open(p).ok(),
@@ -130,10 +169,18 @@ impl Terminal {
             let done = reader_done.clone();
             let title = title.clone();
             let log = log_for_thread.clone();
-            std::thread::spawn(move || {
+            let stop = stop.clone();
+            let handle = std::thread::spawn(move || {
                 let mut buf = [0u8; 16384];
                 loop {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
                     match reader.read(&mut buf) {
+                        // A serial port reads with a timeout: no byte yet is
+                        // not the end, it only lets the loop look at `stop`.
+                        Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
+                        Ok(0) if is_serial => continue,
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
                             let chunk = &buf[..n];
@@ -178,13 +225,15 @@ impl Terminal {
                 done.store(true, Ordering::SeqCst);
                 ctx.request_repaint();
             });
+            if let Backend::Serial { reader, .. } = &mut backend {
+                *reader = Some(handle);
+            }
         }
 
         Ok(Terminal {
             parser,
             writer,
-            master: pair.master,
-            child,
+            backend,
             reader_done,
             rows,
             cols,
@@ -246,15 +295,19 @@ impl Terminal {
         self.rows = rows;
         self.cols = cols;
         self.parser.lock().unwrap().screen_mut().set_size(rows, cols);
-        let _ = self.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+        if let Backend::Pty { master, .. } = &self.backend {
+            let _ = master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+        }
     }
 
     /// The exit code of the program that ended, or None while it runs (or
     /// before the system reports it). OpenSSH uses 255 for a lost connection.
     pub fn exit_code(&mut self) -> Option<u32> {
         if self.exit.is_none() && self.stopped {
-            if let Ok(Some(st)) = self.child.try_wait() {
-                self.exit = Some(st.exit_code());
+            if let Backend::Pty { child, .. } = &mut self.backend {
+                if let Ok(Some(st)) = child.try_wait() {
+                    self.exit = Some(st.exit_code());
+                }
             }
         }
         self.exit
@@ -265,7 +318,10 @@ impl Terminal {
         if self.stopped {
             return false;
         }
-        let status = self.child.try_wait().ok().flatten();
+        let status = match &mut self.backend {
+            Backend::Pty { child, .. } => child.try_wait().ok().flatten(),
+            Backend::Serial { .. } => None,
+        };
         if let Some(st) = &status {
             self.exit = Some(st.exit_code());
         }
@@ -281,8 +337,21 @@ impl Terminal {
     }
 
     pub fn kill(&mut self) {
-        let _ = self.child.kill();
+        match &mut self.backend {
+            Backend::Pty { child, .. } => {
+                let _ = child.kill();
+            }
+            Backend::Serial { stop, reader } => {
+                // The reader gives the port back within one read timeout;
+                // waiting for it lets "r" open the same port again at once.
+                stop.store(true, Ordering::SeqCst);
+                if let Some(h) = reader.take() {
+                    let _ = h.join();
+                }
+            }
+        }
     }
+
 
     /// Text of the line the cursor is on (used to follow the shell's folder).
     pub fn cursor_line(&self) -> String {
@@ -301,7 +370,7 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        self.kill();
     }
 }
 
@@ -1572,9 +1641,34 @@ fn key_bytes(key: egui::Key, m: egui::Modifiers, app_cursor: bool, backspace_ctr
 mod tests {
     use super::*;
 
+    /// Opens a real serial port twice in a row: the second open only works when
+    /// closing the first terminal gave the port back. Needs a port, so it runs
+    /// only with `SHELLSTATION_SERIAL_PROBE=COM1 cargo test serial_port -- --ignored`.
+    #[test]
+    #[ignore]
+    fn serial_port_opens_again_after_the_tab_is_closed() {
+        let port = std::env::var("SHELLSTATION_SERIAL_PROBE").expect("set SHELLSTATION_SERIAL_PROBE");
+        let spec = LaunchSpec::serial(crate::serial::SerialConfig::new(&port));
+        for round in 0..3 {
+            let mut t = Terminal::spawn(&spec, 24, 80, 100, egui::Context::default(), )
+                .unwrap_or_else(|e| panic!("round {round}: {e}"));
+            t.write(b"\r");
+            assert!(!t.poll_stopped(), "a quiet port is not the end of the session");
+            assert_eq!(t.exit_code(), None);
+            drop(t);
+        }
+        // Two tabs cannot hold one port at the same time.
+        let first = Terminal::spawn(&spec, 24, 80, 100, egui::Context::default()).unwrap();
+        let second = Terminal::spawn(&spec, 24, 80, 100, egui::Context::default());
+        assert!(second.is_err(), "the port is already open");
+        let e = second.err().unwrap();
+        assert!(e.contains("쓰고 있습니다"), "{e}");
+        drop(first);
+    }
+
     #[test]
     fn runs_a_program_and_reads_its_screen() {
-        let spec = LaunchSpec { program: "cmd.exe".into(), args: vec!["/c".into(), "echo hello-from-pty".into()] };
+        let spec = LaunchSpec::program("cmd.exe".into(), vec!["/c".into(), "echo hello-from-pty".into()]);
         let mut t = Terminal::spawn(&spec, 24, 80, 1000, egui::Context::default()).expect("spawn");
         let mut seen = false;
         for _ in 0..100 {
@@ -1829,7 +1923,7 @@ Host key verification failed.";
 
     #[test]
     fn all_text_returns_the_visible_screen() {
-        let spec = LaunchSpec { program: "cmd.exe".into(), args: vec!["/c".into(), "echo all-text-marker".into()] };
+        let spec = LaunchSpec::program("cmd.exe".into(), vec!["/c".into(), "echo all-text-marker".into()]);
         let t = Terminal::spawn(&spec, 24, 80, 1000, egui::Context::default()).expect("spawn");
         let mut text = String::new();
         for _ in 0..100 {

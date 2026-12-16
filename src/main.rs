@@ -5,6 +5,7 @@ mod details;
 mod files;
 mod multiexec;
 mod routing;
+mod serial;
 mod sessions;
 mod split;
 mod sftp;

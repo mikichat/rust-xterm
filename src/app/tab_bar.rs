@@ -124,6 +124,7 @@ impl App {
                 (_, Body::Sftp { .. }) => Icon::Sftp,
                 (SessionKind::Ssh { .. }, _) => Icon::Ssh,
                 (SessionKind::Shell(_), _) => Icon::Terminal,
+                (SessionKind::Serial(_), _) => Icon::Serial,
             };
             theme::draw_icon(&p, icon, Rect::from_min_size(pos2(r.min.x + 12.0, r.center().y - 7.0), vec2(14.0, 14.0)));
             // A tab whose program ended (a dropped connection) gets a red dot

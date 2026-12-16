@@ -178,6 +178,7 @@ fn draw_folder_level(
         let icon = match s.kind {
             SessionKind::Ssh { .. } => Icon::Ssh,
             SessionKind::Shell(_) => Icon::Terminal,
+            SessionKind::Serial(_) => Icon::Serial,
         };
         theme::draw_icon(ui.painter(), icon, Rect::from_min_size(rect.min + vec2(4.0, 2.0), vec2(16.0, 16.0)));
         ui.painter().with_clip_rect(rect).text(

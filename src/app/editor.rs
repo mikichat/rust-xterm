@@ -8,6 +8,7 @@ use super::session_tree::{folder_display, folder_label};
 pub(super) enum EditKind {
     Ssh,
     Shell,
+    Serial,
 }
 
 pub(super) struct Editor {
@@ -34,6 +35,10 @@ pub(super) struct Editor {
     save_jump_password: bool,
     saved_jump_key: Option<String>,
     shell: LocalShell,
+    /// The settings of a serial port bookmark.
+    serial: crate::serial::SerialConfig,
+    /// The ports this PC had when the serial page was last shown.
+    ports: Vec<crate::serial::PortInfo>,
     error: String,
     /// Opened from a local-shell bookmark named like a server, shown as SSH.
     from_shell: bool,
@@ -61,6 +66,8 @@ impl Editor {
             save_jump_password: false,
             saved_jump_key: None,
             shell: LocalShell::PowerShell,
+            serial: crate::serial::SerialConfig::new(""),
+            ports: Vec::new(),
             error: String::new(),
             from_shell: false,
         }
@@ -94,6 +101,11 @@ impl Editor {
                     e.saved_jump_key = Some(k);
                 }
             }
+            SessionKind::Serial(c) => {
+                e.kind = EditKind::Serial;
+                e.serial = c.clone();
+                e.ports = crate::serial::available_ports();
+            }
             SessionKind::Shell(sh) => {
                 e.kind = EditKind::Shell;
                 e.shell = *sh;
@@ -109,7 +121,7 @@ impl Editor {
         e
     }
 
-    fn switch_kind(&mut self, kind: EditKind) {
+    pub(super) fn switch_kind(&mut self, kind: EditKind) {
         if kind == EditKind::Ssh && self.host.trim().is_empty() {
             if let Some((host, port, user)) = sessions::host_from_text(&self.name) {
                 self.host = host;
@@ -117,6 +129,15 @@ impl Editor {
                 if !user.is_empty() {
                     self.specify_user = true;
                     self.user = user;
+                }
+            }
+        }
+        if kind == EditKind::Serial {
+            self.ports = crate::serial::available_ports();
+            // A new serial bookmark starts on the first port this PC has.
+            if self.serial.port.trim().is_empty() {
+                if let Some(p) = self.ports.first() {
+                    self.serial.port = p.name.clone();
                 }
             }
         }
@@ -180,6 +201,12 @@ impl Editor {
                 }
             }
             EditKind::Shell => SessionKind::Shell(self.shell),
+            EditKind::Serial => {
+                let mut c = self.serial.clone();
+                c.port = c.port.trim().to_string();
+                c.check()?;
+                SessionKind::Serial(c)
+            }
         };
         let mut s = Session { name: self.name.trim().to_string(), folder: self.folder.trim().to_string(), kind };
         if s.name.is_empty() {
@@ -239,6 +266,75 @@ fn join_jump(text: &str, port: u16) -> Result<String, String> {
     Ok(out)
 }
 
+/// The serial page of the editor: port, speed, data bits, parity, stop bits
+/// and flow control.
+fn serial_fields(ui: &mut egui::Ui, c: &mut crate::serial::SerialConfig, ports: &mut Vec<crate::serial::PortInfo>) {
+    use crate::serial::{Flow, Parity};
+    egui::Grid::new("serial_settings").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+        ui.label("시리얼 포트 *");
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut c.port).desired_width(110.0).hint_text(hint("예: COM3")));
+            let shown = ports.iter().find(|p| p.name == c.port).map(crate::serial::port_label).unwrap_or_else(|| "포트 선택".into());
+            egui::ComboBox::from_id_salt("serial_port").selected_text(shown).width(200.0).show_ui(ui, |ui| {
+                if ports.is_empty() {
+                    ui.label("찾은 포트가 없습니다");
+                }
+                for p in ports.iter() {
+                    ui.selectable_value(&mut c.port, p.name.clone(), crate::serial::port_label(p));
+                }
+            });
+            if ui.button("새로 고침").on_hover_text("연결된 포트를 다시 찾습니다").clicked() {
+                *ports = crate::serial::available_ports();
+            }
+        });
+        ui.end_row();
+
+        ui.label("속도 (baud)");
+        ui.horizontal(|ui| {
+            crate::serial::baud_combo(ui, "serial_baud", &mut c.baud);
+        });
+        ui.end_row();
+
+        ui.label("데이터 비트");
+        egui::ComboBox::from_id_salt("serial_data").selected_text(c.data_bits.to_string()).show_ui(ui, |ui| {
+            for d in [5u8, 6, 7, 8] {
+                ui.selectable_value(&mut c.data_bits, d, d.to_string());
+            }
+        });
+        ui.end_row();
+
+        ui.label("패리티");
+        egui::ComboBox::from_id_salt("serial_parity").selected_text(c.parity.label()).show_ui(ui, |ui| {
+            for p in Parity::ALL {
+                ui.selectable_value(&mut c.parity, p, p.label());
+            }
+        });
+        ui.end_row();
+
+        ui.label("정지 비트");
+        egui::ComboBox::from_id_salt("serial_stop").selected_text(c.stop_bits.to_string()).show_ui(ui, |ui| {
+            for s in [1u8, 2] {
+                ui.selectable_value(&mut c.stop_bits, s, s.to_string());
+            }
+        });
+        ui.end_row();
+
+        ui.label("흐름 제어");
+        egui::ComboBox::from_id_salt("serial_flow").selected_text(c.flow.label()).show_ui(ui, |ui| {
+            for f in Flow::ALL {
+                ui.selectable_value(&mut c.flow, f, f.label());
+            }
+        });
+        ui.end_row();
+    });
+    ui.add_space(2.0);
+    ui.label(
+        RichText::new("장비 콘솔은 보통 115200 또는 9600, 8N1, 흐름 제어 없음입니다. 한 포트는 한 탭에서만 열 수 있습니다.")
+            .size(11.5)
+            .color(theme::DIM()),
+    );
+}
+
 /// Saves, keeps or removes one password in the vault.
 fn keep_password(key: Option<String>, save: bool, typed: &str, saved_key: Option<&str>) -> Result<(), String> {
     match key {
@@ -294,7 +390,7 @@ impl App {
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    for (k, icon, label) in [(EditKind::Ssh, Icon::Ssh, "SSH"), (EditKind::Shell, Icon::Terminal, "셸")] {
+                    for (k, icon, label) in [(EditKind::Ssh, Icon::Ssh, "SSH"), (EditKind::Shell, Icon::Terminal, "셸"), (EditKind::Serial, Icon::Serial, "시리얼")] {
                         let sel = ed.kind == k;
                         let (r, resp) = ui.allocate_exact_size(vec2(72.0, 54.0), Sense::click());
                         ui.painter().rect_filled(r, 4.0, if sel { theme::TAB_BLUE } else { theme::FRAME() });
@@ -325,6 +421,7 @@ impl App {
                 let title = match ed.kind {
                     EditKind::Ssh => "기본 SSH 설정",
                     EditKind::Shell => "로컬 터미널 설정",
+                    EditKind::Serial => "시리얼 포트 설정",
                 };
                 if ed.kind == EditKind::Ssh {
                     ui.label(
@@ -338,7 +435,9 @@ impl App {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(title).strong());
                     ui.add_space(4.0);
-                    if ed.kind == EditKind::Shell {
+                    if ed.kind == EditKind::Serial {
+                        serial_fields(ui, &mut ed.serial, &mut ed.ports);
+                    } else if ed.kind == EditKind::Shell {
                         ui.horizontal(|ui| {
                             ui.label("터미널 셸:");
                             egui::ComboBox::from_id_salt("shell").selected_text(ed.shell.label()).show_ui(ui, |ui| {
@@ -388,7 +487,7 @@ impl App {
                             });
                     }
                 });
-                if ed.kind != EditKind::Shell {
+                if ed.kind == EditKind::Ssh {
                     ui.add_space(6.0);
                     ui.group(|ui| {
                         ui.set_width(ui.available_width());
@@ -588,6 +687,22 @@ mod tests {
     }
 
     #[test]
+    fn editor_serial_page_builds_a_serial_session() {
+        let mut ed = Editor::new(EditKind::Serial);
+        assert!(ed.build().is_err(), "a serial bookmark needs a port");
+        ed.serial.port = "  COM7 ".into();
+        ed.serial.baud = 9600;
+        let s = ed.build().expect("builds");
+        assert_eq!(s.name, "COM7 9600 8N1");
+        let SessionKind::Serial(c) = &s.kind else { panic!("expected serial") };
+        assert_eq!(c.port, "COM7");
+        // Opening the saved bookmark again shows the same settings.
+        let back = Editor::from_session(0, &s);
+        assert!(back.kind == EditKind::Serial);
+        assert_eq!(back.serial, *c);
+    }
+
+    #[test]
     fn editor_build_splits_host_user_port() {
         let mut ed = Editor::new(EditKind::Ssh);
         ed.host = "root@1.2.3.4:2200".into();
@@ -598,7 +713,7 @@ mod tests {
                 assert_eq!(port, 2200);
                 assert_eq!(user, "root");
             }
-            SessionKind::Shell(_) => panic!("expected SSH session"),
+            _ => panic!("expected SSH session"),
         }
     }
 

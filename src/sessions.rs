@@ -9,6 +9,9 @@ pub const SSH_PORT_MAX: u16 = 65535;
 
 const SSH_PREFIX: &str = " #109#0%";
 const SHELL_PREFIX: &str = " #shell#0%";
+/// A serial port session: port%speed%data bits%parity%stop bits%flow.
+/// Own design; the original's serial line is not recorded in the capture.
+const SERIAL_PREFIX: &str = " #serial#0%";
 /// Older builds of this app wrote a separate file-transfer entry type. The
 /// original has no such type — one SSH entry drives both the terminal and the
 /// file browser — so such lines are still read, but as the SSH entry they
@@ -95,6 +98,8 @@ pub enum SessionKind {
         jump: String,
     },
     Shell(LocalShell),
+    /// A serial port (COM), opened by the program itself.
+    Serial(crate::serial::SerialConfig),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +141,7 @@ impl Session {
                 s
             }
             SessionKind::Shell(sh) => sh.label().to_string(),
+            SessionKind::Serial(c) => c.display(),
         }
     }
 
@@ -152,6 +158,10 @@ impl Session {
                 line
             }
             SessionKind::Shell(sh) => format!("{SHELL_PREFIX}{}", sh.key()),
+            SessionKind::Serial(c) => {
+                let f: Vec<String> = c.fields().iter().map(|x| esc(x)).collect();
+                format!("{SERIAL_PREFIX}{}", f.join("%"))
+            }
         }
     }
 
@@ -181,6 +191,9 @@ impl Session {
                 command: String::new(),
                 jump: String::new(),
             }
+        } else if let Some(rest) = value.strip_prefix(SERIAL_PREFIX) {
+            let f: Vec<String> = rest.split('%').map(unesc).collect();
+            SessionKind::Serial(crate::serial::SerialConfig::from_fields(&f))
         } else if let Some(rest) = value.strip_prefix(SHELL_PREFIX) {
             SessionKind::Shell(LocalShell::from_key(rest.split('%').next().unwrap_or("")))
         } else {
@@ -560,6 +573,17 @@ mod tests {
         assert!(enc.starts_with(" #109#0%h%2022%"));
         let back = Session::decode(&esc(&s.name), "Work", &enc).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn serial_session_round_trips_through_the_ini() {
+        let mut c = crate::serial::SerialConfig::new("COM4");
+        c.baud = 9600;
+        c.parity = crate::serial::Parity::Odd;
+        let s = Session { name: "콘솔 케이블".into(), folder: "장비".into(), kind: SessionKind::Serial(c) };
+        assert_eq!(s.encode(), " #serial#0%COM4%9600%8%O%1%none");
+        let book = parse_ini(&render_ini(&[s.clone()], &[]));
+        assert_eq!(book.sessions, vec![s]);
     }
 
     /// A session name holding "=" survives a save and a load; it used to be

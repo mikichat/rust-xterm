@@ -4,6 +4,7 @@
 //! selected; the panel writes them back into the stored session when the
 //! user applies them.
 
+use crate::serial::SerialConfig;
 use crate::sessions::{LocalShell, Session, SessionKind};
 
 /// Which kind of session the details panel edits.
@@ -12,6 +13,7 @@ pub enum DetailsKind {
     #[default]
     Ssh,
     Shell,
+    Serial,
 }
 
 /// Edit buffer for one bookmark shown in the sidebar's "Session details" box.
@@ -24,6 +26,8 @@ pub struct Details {
     pub user: String,
     pub key_file: String,
     pub shell: LocalShell,
+    /// The port settings of a serial bookmark.
+    pub serial: SerialConfig,
     /// Set when the buffer differs from the stored session.
     pub dirty: bool,
     /// Message shown by the panel (e.g. "Remote host is required").
@@ -36,6 +40,7 @@ pub struct Details {
 impl Details {
     /// Builds the buffer from a stored session.
     pub fn from_session(index: usize, s: &Session) -> Details {
+        let mut serial = SerialConfig::new("");
         let (kind, host, port, user, key_file, shell) = match &s.kind {
             SessionKind::Ssh { host, port, user, key_file, .. } => (
                 DetailsKind::Ssh,
@@ -53,6 +58,17 @@ impl Details {
                 String::new(),
                 *sh,
             ),
+            SessionKind::Serial(c) => {
+                serial = c.clone();
+                (
+                    DetailsKind::Serial,
+                    String::new(),
+                    crate::sessions::DEFAULT_SSH_PORT,
+                    String::new(),
+                    String::new(),
+                    LocalShell::PowerShell,
+                )
+            }
         };
         Details {
             index,
@@ -62,6 +78,7 @@ impl Details {
             user,
             key_file,
             shell,
+            serial,
             dirty: false,
             error: String::new(),
             converted: false,
@@ -93,7 +110,7 @@ impl Details {
                 // unchanged (the session editor changes them).
                 let (command, jump) = match &s.kind {
                     SessionKind::Ssh { command, jump, .. } => (command.clone(), jump.clone()),
-                    SessionKind::Shell(_) => (String::new(), String::new()),
+                    SessionKind::Shell(_) | SessionKind::Serial(_) => (String::new(), String::new()),
                 };
                 s.kind = SessionKind::Ssh {
                     host: host.to_string(),
@@ -107,6 +124,13 @@ impl Details {
             }
             DetailsKind::Shell => {
                 s.kind = SessionKind::Shell(self.shell);
+                Ok(())
+            }
+            DetailsKind::Serial => {
+                let mut c = self.serial.clone();
+                c.port = c.port.trim().to_string();
+                c.check()?;
+                s.kind = SessionKind::Serial(c);
                 Ok(())
             }
         }
@@ -140,6 +164,7 @@ impl Details {
                     && self.key_file.trim() == key_file.trim()
             }
             (DetailsKind::Shell, SessionKind::Shell(sh)) => self.shell == *sh,
+            (DetailsKind::Serial, SessionKind::Serial(c)) => self.serial == *c,
             _ => false,
         }
     }
@@ -214,6 +239,10 @@ pub fn panel(ui: &mut egui::Ui, d: &mut Details, name: &str, ctx: &egui::Context
         if ui.selectable_label(shell, caption("로컬 셸", shell)).clicked() {
             set_type(d, DetailsKind::Shell, name);
         }
+        let serial = d.kind == DetailsKind::Serial;
+        if ui.selectable_label(serial, caption("시리얼", serial)).clicked() {
+            set_type(d, DetailsKind::Serial, name);
+        }
     });
     ui.visuals_mut().selection.bg_fill = sel_bg;
     ui.visuals_mut().selection.stroke = sel_stroke;
@@ -281,6 +310,55 @@ pub fn panel(ui: &mut egui::Ui, d: &mut Details, name: &str, ctx: &egui::Context
                     d.dirty = true;
                 }
             }
+        });
+    } else if d.kind == DetailsKind::Serial {
+        ui.horizontal(|ui| {
+            field_label(ui, "포트 *");
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut d.serial.port)
+                    .hint_text(crate::app::hint("예: COM3"))
+                    .desired_width((ui.available_width() - 34.0).max(60.0)),
+            );
+            if r.changed() {
+                d.dirty = true;
+            }
+            out.text_focused |= r.has_focus();
+            let picked = egui::ComboBox::from_id_salt("details_serial_port")
+                .selected_text("")
+                .width(20.0)
+                .show_ui(ui, |ui| {
+                    let ports = crate::serial::available_ports();
+                    if ports.is_empty() {
+                        ui.label("찾은 포트가 없습니다");
+                    }
+                    let mut picked = None;
+                    for p in ports {
+                        if ui.selectable_label(d.serial.port == p.name, crate::serial::port_label(&p)).clicked() {
+                            picked = Some(p.name);
+                        }
+                    }
+                    picked
+                })
+                .inner
+                .flatten();
+            if let Some(p) = picked {
+                d.serial.port = p;
+                d.dirty = true;
+            }
+        });
+        ui.horizontal(|ui| {
+            field_label(ui, "속도 (baud)");
+            if crate::serial::baud_combo(ui, "details_serial_baud", &mut d.serial.baud) {
+                d.dirty = true;
+            }
+        });
+        ui.horizontal(|ui| {
+            field_label(ui, "데이터·패리티");
+            ui.label(
+                egui::RichText::new(d.serial.display().split(' ').skip(2).collect::<Vec<_>>().join(" "))
+                    .color(crate::theme::DIM()),
+            )
+            .on_hover_text("데이터 비트, 패리티, 정지 비트, 흐름 제어는 세션 편집 창에서 바꿉니다");
         });
     } else {
         ui.horizontal(|ui| {

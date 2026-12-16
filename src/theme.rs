@@ -441,6 +441,8 @@ pub enum Icon {
     Explorer,
     Split,
     MultiExec,
+    /// A serial port session: the D-shaped plug of a serial cable.
+    Serial,
 }
 
 fn arrow(p: &Painter, from: Pos2, to: Pos2, color: Color32, w: f32) {
@@ -603,6 +605,19 @@ pub fn draw_icon(p: &Painter, icon: Icon, r: Rect) {
             p.line_segment([at(8.0, 3.0), at(8.0, 13.0)], Stroke::new(1.3 * u, Color32::from_rgb(0xb0, 0xb0, 0xb0)));
         }
         Icon::MultiExec => multi_exec_icon(p, r, false),
+        Icon::Serial => {
+            // A D-sub plug: wider at the top, with two rows of pins.
+            let shell = Color32::from_rgb(0x20, 0x40, 0x60);
+            let pts = vec![at(1.0, 4.0), at(15.0, 4.0), at(13.0, 12.5), at(3.0, 12.5)];
+            p.add(egui::Shape::convex_polygon(pts, shell, Stroke::new(1.0 * u, Color32::from_rgb(0x9a, 0xb8, 0xd8))));
+            let pin = Color32::from_rgb(0xff, 0xc8, 0x40);
+            for i in 0..5 {
+                p.circle_filled(at(3.6 + i as f32 * 2.2, 6.8), 0.85 * u, pin);
+            }
+            for i in 0..4 {
+                p.circle_filled(at(4.7 + i as f32 * 2.2, 9.8), 0.85 * u, pin);
+            }
+        }
     }
 }
 
