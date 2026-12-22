@@ -667,7 +667,7 @@ impl App {
                     self.toast = "OpenSSH 클라이언트를 찾을 수 없습니다. Windows의 'OpenSSH 클라이언트' 선택적 기능을 설치하세요.".into();
                     return;
                 };
-                let args = sessions::ssh_args(host, *port, user, key_file, command, jump);
+                let args = sessions::ssh_args(host, *port, user, key_file, command, jump, &program);
                 let target = remote_target(host, *port, user, key_file, jump);
                 let mut panel = FilePanel::remote(target);
                 // The sidebar connects a waiting file browser when it shows it.

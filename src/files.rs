@@ -3,10 +3,12 @@
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{vec2, RichText, Sense};
 
+use crate::names;
 use crate::sftp::{self, Cmd, Conn, Entry, Reply, Target};
 use crate::theme::{self, Icon};
 
@@ -254,6 +256,34 @@ impl FilePanel {
         self.navigate(&cwd, None);
     }
 
+    /// Opens a path the user typed or the shell printed. On a server, a folder
+    /// that does not read as UTF-8 is also tried with CP949 names (`sftp::open_listing`).
+    fn open_typed(&mut self, path: &str) {
+        if !self.is_remote() {
+            self.navigate(path, None);
+            return;
+        }
+        if let Source::Remote(r) = &self.source {
+            if let Some(c) = &r.conn {
+                c.send(Cmd::Open(path.to_string()));
+                self.status = "불러오는 중…".into();
+            }
+        }
+    }
+
+    /// True when a server folder holds CP949 names, or the item being changed is one.
+    /// New names are then written in CP949 where they can be (`names::send_name`).
+    /// Always false for the local panel.
+    fn in_legacy_folder(&self, item: Option<&str>) -> bool {
+        matches!(self.source, Source::Remote(_))
+            && (names::is_legacy(&self.cwd) || self.entries.iter().any(|e| names::is_legacy(&e.name)) || item.is_some_and(names::is_legacy))
+    }
+
+    /// The name to write for a name typed in a dialog (see `in_legacy_folder`).
+    fn wire_name(&self, typed: &str, item: Option<&str>) -> String {
+        names::send_name(typed, self.in_legacy_folder(item))
+    }
+
     fn up(&mut self) {
         match self.source {
             Source::Local => {
@@ -301,8 +331,8 @@ impl FilePanel {
         } else {
             path.to_string()
         };
-        if full != self.cwd {
-            self.navigate(&full, None);
+        if full != self.cwd && full != names::display(&self.cwd) {
+            self.open_typed(&full);
         }
     }
 
@@ -317,7 +347,18 @@ impl FilePanel {
         let Source::Remote(r) = &mut self.source else { return };
         let Some(conn) = &r.conn else { return };
         let mut relist: Option<String> = None;
-        while let Ok(reply) = conn.rx.try_recv() {
+        // Set when a reply explains the end of the connection (a password prompt or a failure).
+        let mut ended = false;
+        let mut disconnected = false;
+        loop {
+            let reply = match conn.rx.try_recv() {
+                Ok(reply) => reply,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            };
             match reply {
                 Reply::Connected { home, fingerprint } => {
                     r.connected = true;
@@ -337,17 +378,19 @@ impl FilePanel {
                         }
                         _ => r.need_password = Some(m),
                     }
+                    ended = true;
                     break;
                 }
                 Reply::Failed(m) => {
                     r.failed = Some(m);
                     r.conn = None;
                     self.status.clear();
+                    ended = true;
                     break;
                 }
                 Reply::Listing { path, entries } => {
                     self.cwd = path.clone();
-                    self.path_edit = path;
+                    self.path_edit = names::display(&path);
                     self.entries = entries;
                     self.selected = None;
                     if self.status == "불러오는 중…" {
@@ -362,7 +405,7 @@ impl FilePanel {
                     }
                 }
                 Reply::Downloaded { remote, local } => {
-                    let name = sftp::base_name(&remote);
+                    let name = names::display(&sftp::base_name(&remote));
                     match stamp_of(&local) {
                         Some(stamp) => {
                             match r.watches.iter_mut().find(|w| w.remote == remote) {
@@ -383,6 +426,14 @@ impl FilePanel {
                     }
                 }
             }
+        }
+        // The thread ended without a reply that says why (it panicked, say): show the
+        // retry screen. The files being edited stay watched.
+        if disconnected && !ended {
+            r.conn = None;
+            r.connected = false;
+            r.failed = Some("서버와의 연결이 예기치 않게 끊겼습니다. 다시 시도하세요.".into());
+            self.status.clear();
         }
         if let Some(d) = relist {
             self.navigate(&d, None);
@@ -471,7 +522,7 @@ impl FilePanel {
         if let Some(w) = r.watches.iter().find(|w| w.remote == remote_path && w.local.exists()) {
             let local = w.local.clone();
             self.status = match open_local(&local) {
-                Ok(()) => format!("{} 편집기로 다시 열었습니다", e.name),
+                Ok(()) => format!("{} 편집기로 다시 열었습니다", names::display(&e.name)),
                 Err(m) => m,
             };
             return;
@@ -505,8 +556,9 @@ impl FilePanel {
     pub fn upload_paths(&mut self, paths: Vec<PathBuf>) {
         if let Source::Remote(r) = &self.source {
             if let Some(c) = &r.conn {
+                let legacy = self.in_legacy_folder(None);
                 for p in paths {
-                    c.send(Cmd::Upload { local: p, remote_dir: self.cwd.clone() });
+                    c.send(Cmd::Upload { local: p, remote_dir: self.cwd.clone(), legacy });
                 }
             }
         }
@@ -550,7 +602,7 @@ impl FilePanel {
     fn apply_dialog(&mut self, d: Dialog) {
         match d {
             Dialog::NewFolder(name) if !name.trim().is_empty() => {
-                let p = self.child_path(name.trim());
+                let p = self.child_path(&self.wire_name(name.trim(), None));
                 match &self.source {
                     Source::Local => {
                         if let Err(e) = std::fs::create_dir(&p) {
@@ -565,9 +617,10 @@ impl FilePanel {
                     }
                 }
             }
-            Dialog::Rename { old, new } if !new.trim().is_empty() && new != old => {
+            // Nothing changed in the dialog: nothing to do.
+            Dialog::Rename { old, new } if !new.trim().is_empty() && new != names::display(&old) => {
                 let from = self.child_path(&old);
-                let to = self.child_path(new.trim());
+                let to = self.child_path(&self.wire_name(new.trim(), Some(&old)));
                 match &self.source {
                     Source::Local => {
                         if let Err(e) = std::fs::rename(&from, &to) {
@@ -688,7 +741,7 @@ impl FilePanel {
             }
             if icon_button(ui, Icon::Rename, "선택 항목 이름 바꾸기") {
                 if let Some(s) = self.selected.clone() {
-                    self.dialog = Some(Dialog::Rename { old: s.clone(), new: s });
+                    self.dialog = Some(Dialog::Rename { new: names::display(&s), old: s });
                 }
             }
             if icon_button(ui, Icon::Delete, "선택 항목 삭제") {
@@ -710,8 +763,14 @@ impl FilePanel {
                 .font(egui::TextStyle::Body),
         );
         if path_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            let p = self.path_edit.clone();
-            self.navigate(&p, Some(pc.ctx));
+            let typed = self.path_edit.clone();
+            if typed == names::display(&self.cwd) {
+                // Not edited: go to the real folder, whose stored name may differ from the text shown.
+                let cwd = self.cwd.clone();
+                self.navigate(&cwd, Some(pc.ctx));
+            } else {
+                self.open_typed(&typed);
+            }
         }
 
         // Dialogs (inline)
@@ -745,7 +804,7 @@ impl FilePanel {
                     });
                 }
                 Dialog::Delete { name, is_dir } => {
-                    ui.label(format!("{} \"{name}\" 삭제?", if *is_dir { "폴더" } else { "파일" }));
+                    ui.label(format!("{} \"{}\" 삭제?", if *is_dir { "폴더" } else { "파일" }, names::display(name.as_str())));
                     ui.horizontal(|ui| {
                         if ui.button("삭제").clicked() {
                             done = Some(true);
@@ -816,7 +875,7 @@ impl FilePanel {
                 ui.painter().with_clip_rect(name_clip).text(
                     rect.left_center() + vec2(22.0, 0.0),
                     egui::Align2::LEFT_CENTER,
-                    &e.name,
+                    &names::display(&e.name),
                     small.clone(),
                     theme::TEXT(),
                 );
@@ -856,7 +915,7 @@ impl FilePanel {
                             ui.close_menu();
                         }
                         if ui.button("이름 바꾸기").clicked() {
-                            new_dialog = Some(Dialog::Rename { old: e.name.clone(), new: e.name.clone() });
+                            new_dialog = Some(Dialog::Rename { old: e.name.clone(), new: names::display(&e.name) });
                             ui.close_menu();
                         }
                         if ui.button("삭제").clicked() {
@@ -914,28 +973,13 @@ fn edit_local_path(temp_root: &Path, host: &str, port: u16, remote: &str) -> Pat
     temp_root
         .join(EDIT_DIR)
         .join(format!("{:016x}", fnv1a(&key)))
-        .join(safe_file_name(&sftp::base_name(remote)))
+        .join(names::local_file_name(&sftp::base_name(remote)))
 }
 
 /// 64-bit FNV-1a. Unlike the std hasher it gives the same value in every run,
 /// so a file always lands in the same folder.
 fn fnv1a(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
-}
-
-/// The remote name as a Windows file name: characters Windows forbids become '_',
-/// trailing dots and spaces (which Windows drops) go, and an empty name becomes "file".
-fn safe_file_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
-        .collect();
-    let trimmed = cleaned.trim_end_matches(|c: char| c == '.' || c == ' ');
-    if trimmed.is_empty() {
-        "file".to_string()
-    } else {
-        trimmed.to_string()
-    }
 }
 
 /// True when the local copy goes to notepad instead of the Windows default program:
@@ -1064,10 +1108,84 @@ mod tests {
 
     #[test]
     fn file_names_windows_forbids_are_replaced() {
-        assert_eq!(safe_file_name("a:b?.txt"), "a_b_.txt");
-        assert_eq!(safe_file_name("x.txt."), "x.txt");
-        assert_eq!(safe_file_name(".."), "file");
-        assert_eq!(safe_file_name(".bashrc"), ".bashrc");
+        let root = std::env::temp_dir();
+        let name = |remote: &str| edit_local_path(&root, "10.0.0.1", 22, remote).file_name().and_then(|n| n.to_str()).map(str::to_string);
+        assert_eq!(name("/a/x:y?.txt.").as_deref(), Some("x_y_.txt"));
+        assert_eq!(name("/a/..").as_deref(), Some("_"));
+        assert_eq!(name("/a/.bashrc").as_deref(), Some(".bashrc"));
+        // A CP949 name is saved under the text the user sees.
+        assert_eq!(name(&names::send_name("한글.txt", true)).as_deref(), Some("한글.txt"));
+    }
+
+    fn test_target() -> Target {
+        Target { host: "127.0.0.1".into(), port: 22, user: "tester".into(), key_file: String::new(), password: None, jump: String::new(), jump_password: None }
+    }
+
+    /// A remote panel whose connection is `conn`; returns the panel and the reply sender.
+    fn remote_with(conn: Conn) -> FilePanel {
+        let mut panel = FilePanel::remote(test_target());
+        if let Source::Remote(r) = &mut panel.source {
+            r.conn = Some(conn);
+        }
+        panel
+    }
+
+    #[test]
+    fn a_dropped_connection_shows_the_retry_screen_and_keeps_the_watches() {
+        let (conn, replies) = Conn::for_test();
+        let mut panel = remote_with(conn);
+        if let Source::Remote(r) = &mut panel.source {
+            r.connected = true;
+            r.watches.push(Watch::new("/a.txt".into(), PathBuf::from("a.txt"), stamp(1, 1)));
+        }
+        drop(replies);
+        panel.read_replies();
+        let Source::Remote(r) = &panel.source else { panic!("remote panel") };
+        assert!(r.conn.is_none());
+        assert!(!r.connected);
+        assert!(r.failed.as_deref().is_some_and(|m| m.contains("예기치 않게 끊겼습니다")));
+        assert_eq!(r.watches.len(), 1, "a file being edited stays watched");
+    }
+
+    #[test]
+    fn a_failure_reply_before_the_drop_is_kept() {
+        let (conn, replies) = Conn::for_test();
+        let mut panel = remote_with(conn);
+        replies.send(Reply::Failed("호스트 키 확인 실패".into())).unwrap();
+        drop(replies);
+        panel.read_replies();
+        let Source::Remote(r) = &panel.source else { panic!("remote panel") };
+        assert_eq!(r.failed.as_deref(), Some("호스트 키 확인 실패"));
+        assert!(r.conn.is_none());
+    }
+
+    #[test]
+    fn a_rename_dialog_left_unchanged_renames_nothing() {
+        // " a.txt" starts with a space: OK without an edit must not trim it.
+        for stored in [" a.txt".to_string(), names::send_name("한글.txt", true)] {
+            let (conn, _replies, commands) = Conn::for_test_with_commands();
+            let mut panel = remote_with(conn);
+            panel.cwd = "/".into();
+            panel.apply_dialog(Dialog::Rename { new: names::display(&stored), old: stored.clone() });
+            assert!(commands.try_recv().is_err(), "{stored:?} was renamed");
+            panel.apply_dialog(Dialog::Rename { new: " b.txt ".into(), old: stored.clone() });
+            match commands.try_recv() {
+                Ok(Cmd::Rename { from, to }) => assert_eq!((from, to), (format!("/{stored}"), "/b.txt".to_string())),
+                _ => panic!("an edited name is sent"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_live_connection_is_left_alone() {
+        let (conn, replies) = Conn::for_test();
+        let mut panel = remote_with(conn);
+        replies.send(Reply::Info("확인".into())).unwrap();
+        panel.read_replies();
+        let Source::Remote(r) = &panel.source else { panic!("remote panel") };
+        assert!(r.conn.is_some());
+        assert!(r.failed.is_none());
+        assert_eq!(panel.status, "확인");
     }
 
     #[test]

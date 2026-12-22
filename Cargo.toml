@@ -16,9 +16,14 @@ arboard = { version = "3", default-features = false }
 ssh2 = "0.9"
 rfd = "0.15"
 serialport = { version = "4", default-features = false }
+encoding_rs = "0.8"
 
 [build-dependencies]
 winresource = "0.1"
+
+# ShellStation's copy of ssh2 keeps non-UTF-8 remote names on Windows (see vendor/ssh2/PATCHED.md).
+[patch.crates-io]
+ssh2 = { path = "vendor/ssh2" }
 
 [profile.release]
 opt-level = 2

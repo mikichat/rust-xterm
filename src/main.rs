@@ -4,6 +4,7 @@ mod app;
 mod details;
 mod files;
 mod multiexec;
+mod names;
 mod routing;
 mod serial;
 mod sessions;

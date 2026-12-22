@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+use crate::names;
 use crate::sessions::config_dir;
 
 #[derive(Clone, Debug)]
@@ -69,7 +70,10 @@ pub struct Entry {
 pub enum Cmd {
     List(String),
     Download { remote: String, local_dir: PathBuf },
-    Upload { local: PathBuf, remote_dir: String },
+    /// `legacy`: write the new names in CP949 where they can be (`names::send_name`).
+    Upload { local: PathBuf, remote_dir: String, legacy: bool },
+    /// List a folder the user typed or the shell printed (see `open_listing`).
+    Open(String),
     Mkdir(String),
     Delete { path: String, is_dir: bool },
     Rename { from: String, to: String },
@@ -105,7 +109,28 @@ impl Conn {
     }
 }
 
+#[cfg(test)]
+impl Conn {
+    /// A connection with no thread behind it. The returned sender plays the thread's reply side.
+    pub fn for_test() -> (Conn, Sender<Reply>) {
+        let (conn, reply_tx, _) = Conn::for_test_with_commands();
+        (conn, reply_tx)
+    }
+
+    /// `for_test`, plus the commands the panel sends.
+    pub fn for_test_with_commands() -> (Conn, Sender<Reply>, Receiver<Cmd>) {
+        let (tx, cmd_rx) = channel::<Cmd>();
+        let (reply_tx, rx) = channel::<Reply>();
+        (Conn { tx, rx }, reply_tx, cmd_rx)
+    }
+}
+
 pub fn connect(target: Target, ctx: egui::Context) -> Conn {
+    connect_with(target, ctx, config_dir().join("known_hosts.json"))
+}
+
+/// `connect` with the known-hosts file given, so the tests can use a file of their own.
+fn connect_with(target: Target, ctx: egui::Context, known_hosts: PathBuf) -> Conn {
     let (tx, cmd_rx) = channel::<Cmd>();
     let (reply_tx, rx) = channel::<Reply>();
     std::thread::spawn(move || {
@@ -113,7 +138,7 @@ pub fn connect(target: Target, ctx: egui::Context) -> Conn {
             let _ = reply_tx.send(r);
             ctx.request_repaint();
         };
-        let (sess, fingerprint) = match open_session(&target) {
+        let (sess, fingerprint) = match open_session(&target, &known_hosts) {
             Ok(v) => v,
             Err(OpenError::NeedPassword(m)) => return send(Reply::NeedPassword(m)),
             Err(OpenError::Failed(m)) => return send(Reply::Failed(m)),
@@ -131,17 +156,18 @@ pub fn connect(target: Target, ctx: egui::Context) -> Conn {
         while let Ok(cmd) = cmd_rx.recv() {
             match cmd {
                 Cmd::List(p) => send(list(&sftp, &p)),
+                Cmd::Open(p) => send(open_listing(&sftp, &p)),
                 Cmd::Download { remote, local_dir } => {
-                    send(Reply::Info(format!("{} 다운로드 중…", base_name(&remote))));
+                    send(Reply::Info(format!("{} 다운로드 중…", names::display(&base_name(&remote)))));
                     match download(&sftp, &remote, &local_dir) {
                         Ok(dest) => send(Reply::Info(format!("저장 완료: {}", dest.display()))),
                         Err(e) => send(Reply::Error(format!("다운로드 실패: {e}"))),
                     }
                 }
-                Cmd::Upload { local, remote_dir } => {
+                Cmd::Upload { local, remote_dir, legacy } => {
                     let name = local.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                     send(Reply::Info(format!("{name} 업로드 중…")));
-                    match upload(&sftp, &local, &remote_dir) {
+                    match upload(&sftp, &local, &remote_dir, legacy) {
                         Ok(()) => {
                             send(Reply::Info(format!("{name} 업로드 완료")));
                             send(Reply::Changed(remote_dir));
@@ -150,7 +176,7 @@ pub fn connect(target: Target, ctx: egui::Context) -> Conn {
                     }
                 }
                 Cmd::DownloadTo { remote, local_file } => {
-                    send(Reply::Info(format!("{} 다운로드 중…", base_name(&remote))));
+                    send(Reply::Info(format!("{} 다운로드 중…", names::display(&base_name(&remote)))));
                     let result = match local_file.parent() {
                         Some(dir) => std::fs::create_dir_all(dir).map_err(|e| e.to_string()),
                         None => Ok(()),
@@ -162,7 +188,7 @@ pub fn connect(target: Target, ctx: egui::Context) -> Conn {
                     }
                 }
                 Cmd::UploadTo { local, remote } => {
-                    let name = base_name(&remote);
+                    let name = names::display(&base_name(&remote));
                     send(Reply::Info(format!("{name} 업로드 중…")));
                     match copy_up(&sftp, &local, &remote) {
                         Ok(()) => send(Reply::Info(format!("{name} 저장됨 → 서버에 업로드했습니다"))),
@@ -195,13 +221,13 @@ enum OpenError {
     Failed(String),
 }
 
-fn open_session(t: &Target) -> Result<(ssh2::Session, String), OpenError> {
+fn open_session(t: &Target, known_hosts: &Path) -> Result<(ssh2::Session, String), OpenError> {
     let tcp = if t.jump.trim().is_empty() {
         connect_tcp(&t.host, t.port)?
     } else {
-        open_tunnel(t)?
+        open_tunnel(t, known_hosts)?
     };
-    let (sess, fingerprint) = handshake(tcp, &t.host, t.port)?;
+    let (sess, fingerprint) = handshake(tcp, &t.host, t.port, known_hosts)?;
     authenticate(&sess, &t.effective_user(), &t.host, &t.key_file, t.password.as_deref())?;
     Ok((sess, fingerprint))
 }
@@ -261,7 +287,7 @@ fn allow_legacy_algorithms(sess: &ssh2::Session) {
     }
 }
 
-fn handshake(tcp: TcpStream, host: &str, port: u16) -> Result<(ssh2::Session, String), OpenError> {
+fn handshake(tcp: TcpStream, host: &str, port: u16, known_hosts: &Path) -> Result<(ssh2::Session, String), OpenError> {
     let mut sess = ssh2::Session::new().map_err(|e| OpenError::Failed(e.to_string()))?;
     sess.set_tcp_stream(tcp);
     sess.set_timeout(30_000);
@@ -272,7 +298,7 @@ fn handshake(tcp: TcpStream, host: &str, port: u16) -> Result<(ssh2::Session, St
         .host_key_hash(ssh2::HashType::Sha256)
         .map(|h| h.iter().map(|b| format!("{b:02x}")).collect::<String>())
         .unwrap_or_default();
-    check_host(host, port, &fingerprint).map_err(OpenError::Failed)?;
+    check_host(host, port, &fingerprint, known_hosts).map_err(OpenError::Failed)?;
     Ok((sess, fingerprint))
 }
 
@@ -321,7 +347,7 @@ fn authenticate(
 /// Reaches the target through the jump host `t.jump` (like `ssh -J`). Logs in to
 /// the jump host, opens a direct-tcpip channel from it to the target, and returns
 /// a local TCP stream. `run_tunnel` thread copies that stream's bytes over the channel.
-fn open_tunnel(t: &Target) -> Result<TcpStream, OpenError> {
+fn open_tunnel(t: &Target, known_hosts: &Path) -> Result<TcpStream, OpenError> {
     let (jump_user, jump_host, jump_port) = parse_jump(t.jump.trim())
         .ok_or_else(|| OpenError::Failed(format!("점프 호스트 주소를 읽을 수 없습니다: {}", t.jump)))?;
     let jump_user = jump_user.unwrap_or_else(|| t.effective_user());
@@ -333,7 +359,7 @@ fn open_tunnel(t: &Target) -> Result<TcpStream, OpenError> {
     jump_tcp
         .set_nonblocking(true)
         .map_err(|e| OpenError::Failed(format!("점프 호스트 연결을 준비할 수 없습니다: {e}")))?;
-    let (jump_sess, _) = handshake(jump_tcp, &jump_host, jump_port)?;
+    let (jump_sess, _) = handshake(jump_tcp, &jump_host, jump_port, known_hosts)?;
     authenticate(&jump_sess, &jump_user, &jump_host, &t.key_file, t.jump_password.as_deref()).map_err(|e| match e {
         OpenError::NeedPassword(_) => OpenError::Failed(format!(
             "점프 호스트 {jump_user}@{jump_host}에 로그인할 수 없습니다. 세션 설정에서 점프 호스트 비밀번호를 저장하거나 SSH 키를 사용하세요."
@@ -456,11 +482,11 @@ fn changed_key_message(key: &str, known_hosts: &Path) -> String {
 }
 
 /// First connection: remember the server's key. Later: refuse if it changed.
-fn check_host(host: &str, port: u16, fp: &str) -> Result<(), String> {
+fn check_host(host: &str, port: u16, fp: &str, known_hosts: &Path) -> Result<(), String> {
     if fp.is_empty() {
         return Ok(());
     }
-    let path = config_dir().join("known_hosts.json");
+    let path = known_hosts.to_path_buf();
     let mut map: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -532,33 +558,58 @@ pub fn base_name(p: &str) -> String {
 }
 
 fn list(sftp: &ssh2::Sftp, path: &str) -> Reply {
-    match sftp.readdir(Path::new(path)) {
-        Ok(items) => {
-            let mut entries: Vec<Entry> = items
-                .into_iter()
-                .filter_map(|(p, st)| {
-                    let name = p.file_name()?.to_string_lossy().to_string();
-                    if name == "." || name == ".." {
-                        return None;
-                    }
-                    let is_dir = st.is_dir() || (st.file_type().is_symlink() && sftp.stat(&p).map(|s| s.is_dir()).unwrap_or(false));
-                    Some(Entry { name, is_dir, size: st.size.unwrap_or(0), mtime: st.mtime.unwrap_or(0) })
-                })
-                .collect();
-            sort_entries(&mut entries);
-            Reply::Listing { path: path.to_string(), entries }
-        }
-        Err(e) => Reply::Error(format!("{path} 폴더를 열 수 없습니다: {e}")),
+    match read_entries(sftp, path) {
+        Ok(entries) => Reply::Listing { path: path.to_string(), entries },
+        Err(e) => Reply::Error(format!("{} 폴더를 열 수 없습니다: {e}", names::display(path))),
     }
 }
 
+/// A folder the user typed or the shell printed. It is read as it is first. When
+/// the server has no such folder and the path has text outside ASCII, each part
+/// is tried as CP949 names (`names::legacy_path`).
+fn open_listing(sftp: &ssh2::Sftp, path: &str) -> Reply {
+    let err = match read_entries(sftp, path) {
+        Ok(entries) => return Reply::Listing { path: path.to_string(), entries },
+        Err(e) => e,
+    };
+    if let Some(legacy) = names::legacy_path(path) {
+        if let Ok(entries) = read_entries(sftp, &legacy) {
+            return Reply::Listing { path: legacy, entries };
+        }
+    }
+    Reply::Error(format!("{} 폴더를 열 수 없습니다: {err}", names::display(path)))
+}
+
+/// The entries of a server folder, sorted by `sort_entries`.
+fn read_entries(sftp: &ssh2::Sftp, path: &str) -> Result<Vec<Entry>, ssh2::Error> {
+    let items = sftp.readdir(Path::new(path))?;
+    let mut entries: Vec<Entry> = items
+        .into_iter()
+        .filter_map(|(p, st)| {
+            let name = p.file_name()?.to_string_lossy().to_string();
+            if name == "." || name == ".." {
+                return None;
+            }
+            let is_dir = st.is_dir() || (st.file_type().is_symlink() && sftp.stat(&p).map(|s| s.is_dir()).unwrap_or(false));
+            Some(Entry { name, is_dir, size: st.size.unwrap_or(0), mtime: st.mtime.unwrap_or(0) })
+        })
+        .collect();
+    sort_entries(&mut entries);
+    Ok(entries)
+}
+
+/// Folders first, then by the name the user sees (`names::display`), ignoring case.
 pub fn sort_entries(v: &mut [Entry]) {
-    v.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    v.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| names::display(&a.name).to_lowercase().cmp(&names::display(&b.name).to_lowercase()))
+    });
 }
 
 fn download(sftp: &ssh2::Sftp, remote: &str, local_dir: &Path) -> Result<PathBuf, String> {
     let st = sftp.stat(Path::new(remote)).map_err(|e| e.to_string())?;
-    let dest = local_dir.join(base_name(remote));
+    let dest = local_dir.join(names::local_file_name(&base_name(remote)));
     if st.is_dir() {
         std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
         for (p, s) in sftp.readdir(Path::new(remote)).map_err(|e| e.to_string())? {
@@ -570,7 +621,7 @@ fn download(sftp: &ssh2::Sftp, remote: &str, local_dir: &Path) -> Result<PathBuf
             if s.is_dir() {
                 download(sftp, &child, &dest)?;
             } else {
-                copy_down(sftp, &child, &dest.join(&name))?;
+                copy_down(sftp, &child, &dest.join(names::local_file_name(&name)))?;
             }
         }
     } else {
@@ -593,13 +644,17 @@ fn copy_down(sftp: &ssh2::Sftp, remote: &str, dest: &Path) -> Result<(), String>
     Ok(())
 }
 
-fn upload(sftp: &ssh2::Sftp, local: &Path, remote_dir: &str) -> Result<(), String> {
+/// Uploads a local file or folder into `remote_dir`. `legacy` is true for a folder
+/// with CP949 names; the names written are then CP949 where they can be
+/// (`names::send_name`). The folders below inherit it.
+fn upload(sftp: &ssh2::Sftp, local: &Path, remote_dir: &str, legacy: bool) -> Result<(), String> {
     let name = local.file_name().ok_or("파일 이름이 없습니다")?.to_string_lossy().to_string();
-    let dest = join(remote_dir, &name);
+    let legacy = legacy || names::is_legacy(remote_dir);
+    let dest = join(remote_dir, &names::send_name(&name, legacy));
     if local.is_dir() {
         let _ = sftp.mkdir(Path::new(&dest), 0o755);
         for e in std::fs::read_dir(local).map_err(|e| e.to_string())?.flatten() {
-            upload(sftp, &e.path(), &dest)?;
+            upload(sftp, &e.path(), &dest, legacy)?;
         }
         return Ok(());
     }
@@ -794,5 +849,218 @@ mod tests {
         f.write(before);
         assert!(!forget_host_in(&f.0, "10.0.0.1", 22));
         assert_eq!(f.read(), before);
+    }
+}
+
+#[cfg(test)]
+mod mock_tests {
+    //! The app's own connection code against `checks/fix-solaris/f1/mock/f1mock.py`.
+    //! `checks/fix-solaris/f1/run_f1.py` starts the mock and runs these; by hand:
+    //! start the mock, then SHELLSTATION_F1_EUC=127.0.0.1:42301 and/or
+    //! SHELLSTATION_F1_UTF8=127.0.0.1:42302 cargo test sftp::mock_tests:: -- --ignored --test-threads=1
+    use super::*;
+
+    /// A scratch folder for the test, removed when the test ends. The known-hosts
+    /// file lives here too, so the user's own file is never touched.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Scratch {
+            let dir = std::env::temp_dir().join(format!("shellstation-f1-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn path(&self, rel: &str) -> PathBuf {
+            self.0.join(rel)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn kind(r: &Reply) -> String {
+        match r {
+            Reply::Connected { home, .. } => format!("Connected({home})"),
+            Reply::NeedPassword(m) => format!("NeedPassword({m})"),
+            Reply::Failed(m) => format!("Failed({m})"),
+            Reply::Listing { path, .. } => format!("Listing({path})"),
+            Reply::Info(m) => format!("Info({m})"),
+            Reply::Error(m) => format!("Error({m})"),
+            Reply::Changed(dir) => format!("Changed({dir})"),
+            Reply::Downloaded { remote, .. } => format!("Downloaded({remote})"),
+        }
+    }
+
+    /// The next reply that is not a progress line ("… 중…").
+    fn next(conn: &Conn) -> Reply {
+        loop {
+            let reply = conn.rx.recv_timeout(Duration::from_secs(20)).expect("a reply within 20 seconds");
+            if let Reply::Info(m) = &reply {
+                if m.ends_with("중…") {
+                    continue;
+                }
+            }
+            return reply;
+        }
+    }
+
+    fn info(conn: &Conn) -> String {
+        match next(conn) {
+            Reply::Info(m) => m,
+            other => panic!("expected Info, got {}", kind(&other)),
+        }
+    }
+
+    fn changed(conn: &Conn) -> String {
+        match next(conn) {
+            Reply::Changed(dir) => dir,
+            other => panic!("expected Changed, got {}", kind(&other)),
+        }
+    }
+
+    fn listing(conn: &Conn) -> (String, Vec<Entry>) {
+        match next(conn) {
+            Reply::Listing { path, entries } => (path, entries),
+            other => panic!("expected Listing, got {}", kind(&other)),
+        }
+    }
+
+    /// The entry the user sees as `shown`.
+    fn entry<'a>(entries: &'a [Entry], shown: &str) -> &'a Entry {
+        entries
+            .iter()
+            .find(|e| names::display(&e.name) == shown)
+            .unwrap_or_else(|| panic!("no entry shown as {shown}"))
+    }
+
+    /// Runs the same steps on a server with CP949 names (`legacy`) or UTF-8 names.
+    fn run_scenario(addr: &str, legacy: bool, tag: &str) {
+        let scratch = Scratch::new(tag);
+        let (host, port) = addr.rsplit_once(':').expect("host:port");
+        let target = Target {
+            host: host.to_string(),
+            port: port.parse().expect("port number"),
+            user: "tester".into(),
+            key_file: String::new(),
+            password: Some("f1-test-pw".into()),
+            jump: String::new(),
+            jump_password: None,
+        };
+        let conn = connect_with(target, egui::Context::default(), scratch.path("known_hosts.json"));
+        // A name as it is sent to and stored on this server.
+        let enc = |s: &str| if legacy { names::send_name(s, true) } else { s.to_string() };
+        let at = |s: &str| join("/", &enc(s));
+
+        match next(&conn) {
+            Reply::Connected { home, .. } => assert_eq!(home, "/"),
+            other => panic!("connect: {}", kind(&other)),
+        }
+        let (path, root) = listing(&conn);
+        assert_eq!(path, "/");
+        assert_eq!(entry(&root, "한글.txt").name, enc("한글.txt"));
+        assert!(!entry(&root, "한글.txt").is_dir);
+        assert!(entry(&root, "한글폴더").is_dir);
+        assert_eq!(entry(&root, "english.txt").name, "english.txt");
+
+        // A folder typed in UTF-8 opens under its CP949 name on a legacy server.
+        conn.send(Cmd::Open("/한글폴더".into()));
+        let (path, inner) = listing(&conn);
+        assert_eq!(path, at("한글폴더"));
+        assert_eq!(entry(&inner, "안녕.txt").name, enc("안녕.txt"));
+
+        // A folder that does not exist is an error, not a hang.
+        conn.send(Cmd::Open("/없는 폴더".into()));
+        match next(&conn) {
+            Reply::Error(m) => assert!(m.contains("없는 폴더") && m.contains("폴더를 열 수 없습니다"), "{m}"),
+            other => panic!("expected Error, got {}", kind(&other)),
+        }
+
+        conn.send(Cmd::List(at("한글폴더")));
+        let (_, inner) = listing(&conn);
+        assert_eq!(entry(&inner, "안녕.txt").name, enc("안녕.txt"));
+
+        // Download a file, then a folder, into local folders named as the user sees them.
+        let dl = scratch.path("dl");
+        std::fs::create_dir_all(&dl).unwrap();
+        conn.send(Cmd::Download { remote: at("한글.txt"), local_dir: dl.clone() });
+        let msg = info(&conn);
+        assert!(msg.starts_with("저장 완료: "), "{msg}");
+        assert_eq!(std::fs::read(dl.join("한글.txt")).unwrap(), b"server copy 1\n");
+        conn.send(Cmd::Download { remote: at("한글폴더"), local_dir: dl.clone() });
+        let msg = info(&conn);
+        assert!(msg.starts_with("저장 완료: "), "{msg}");
+        assert_eq!(std::fs::read(dl.join("한글폴더").join("안녕.txt")).unwrap(), b"inside the folder\n");
+
+        // Overwrite the file in place and read it back from the server.
+        let up = scratch.path("up.txt");
+        std::fs::write(&up, b"new body\n").unwrap();
+        conn.send(Cmd::UploadTo { local: up, remote: at("한글.txt") });
+        let msg = info(&conn);
+        assert!(msg.contains("저장됨"), "{msg}");
+        let check = scratch.path("check.txt");
+        conn.send(Cmd::DownloadTo { remote: at("한글.txt"), local_file: check.clone() });
+        match next(&conn) {
+            Reply::Downloaded { local, .. } => assert_eq!(local, check),
+            other => panic!("expected Downloaded, got {}", kind(&other)),
+        }
+        assert_eq!(std::fs::read(&check).unwrap(), b"new body\n");
+
+        // Rename, then the old name is gone and the new one is listed.
+        conn.send(Cmd::Rename { from: at("한글.txt"), to: at("한글2.txt") });
+        assert_eq!(changed(&conn), "/");
+        conn.send(Cmd::List("/".into()));
+        let (_, root) = listing(&conn);
+        assert_eq!(entry(&root, "한글2.txt").name, enc("한글2.txt"));
+        assert!(root.iter().all(|e| names::display(&e.name) != "한글.txt"));
+
+        // New folder, new file, and a local folder with a file in it.
+        conn.send(Cmd::Mkdir(at("새폴더")));
+        assert_eq!(changed(&conn), "/");
+        let local = scratch.path("업로드.txt");
+        std::fs::write(&local, b"uploaded\n").unwrap();
+        conn.send(Cmd::Upload { local, remote_dir: "/".into(), legacy });
+        assert!(info(&conn).ends_with("업로드 완료"));
+        assert_eq!(changed(&conn), "/");
+        let folder = scratch.path("폴더업로드");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("안녕.txt"), b"from the local folder\n").unwrap();
+        conn.send(Cmd::Upload { local: folder, remote_dir: "/".into(), legacy });
+        assert!(info(&conn).ends_with("업로드 완료"));
+        assert_eq!(changed(&conn), "/");
+        conn.send(Cmd::List(at("폴더업로드")));
+        let (_, inner) = listing(&conn);
+        assert_eq!(entry(&inner, "안녕.txt").name, enc("안녕.txt"));
+
+        // Delete the new folder and the new file.
+        conn.send(Cmd::Delete { path: at("새폴더"), is_dir: true });
+        assert_eq!(changed(&conn), "/");
+        conn.send(Cmd::Delete { path: at("업로드.txt"), is_dir: false });
+        assert_eq!(changed(&conn), "/");
+        conn.send(Cmd::List("/".into()));
+        let (_, root) = listing(&conn);
+        assert!(root.iter().all(|e| !matches!(names::display(&e.name).as_str(), "새폴더" | "업로드.txt")));
+
+        // A folder that is not there.
+        conn.send(Cmd::List("/no-such-folder".into()));
+        assert!(matches!(next(&conn), Reply::Error(_)));
+    }
+
+    #[test]
+    #[ignore]
+    fn mock_euc_names_round_trip() {
+        let addr = std::env::var("SHELLSTATION_F1_EUC").expect("set SHELLSTATION_F1_EUC=127.0.0.1:42301 (f1mock.py, scenario euc)");
+        run_scenario(&addr, true, "euc");
+    }
+
+    #[test]
+    #[ignore]
+    fn mock_utf8_names_round_trip() {
+        let addr = std::env::var("SHELLSTATION_F1_UTF8").expect("set SHELLSTATION_F1_UTF8=127.0.0.1:42302 (f1mock.py, scenario utf8)");
+        run_scenario(&addr, false, "utf8");
     }
 }

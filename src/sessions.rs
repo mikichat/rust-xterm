@@ -502,7 +502,9 @@ pub const LEGACY_ALGORITHMS: [&str; 5] = [
 ];
 
 /// OpenSSH client arguments for a saved SSH session (see `App::open_session`).
-pub fn ssh_args(host: &str, port: u16, user: &str, key_file: &str, command: &str, jump: &str) -> Vec<String> {
+/// `program` is the OpenSSH client that runs the session (`ssh_program` in
+/// app.rs); the jump host's ProxyCommand starts the same program.
+pub fn ssh_args(host: &str, port: u16, user: &str, key_file: &str, command: &str, jump: &str, program: &str) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "-p".into(),
         port.to_string(),
@@ -521,10 +523,15 @@ pub fn ssh_args(host: &str, port: u16, user: &str, key_file: &str, command: &str
         args.push("-i".into());
         args.push(key_file.into());
     }
-    // The jump host goes through OpenSSH's own ProxyJump. Text that could be
-    // read as an option is left out.
+    // A plain jump host goes through a ProxyCommand with the legacy options:
+    // `-J` gives the jump host's ssh none of the `-o` options above, so an old
+    // jump host fails to negotiate. Other jump texts keep `-J`. Text that could
+    // be read as an option is left out.
     let jump = jump.trim();
-    if !jump.is_empty() && !jump.starts_with('-') {
+    if let Some(proxy) = jump_proxy_command(jump, program) {
+        args.push("-o".into());
+        args.push(format!("ProxyCommand={proxy}"));
+    } else if !jump.is_empty() && !jump.starts_with('-') {
         args.push("-J".into());
         args.push(jump.into());
     }
@@ -540,6 +547,43 @@ pub fn ssh_args(host: &str, port: u16, user: &str, key_file: &str, command: &str
         args.push(command.into());
     }
     args
+}
+
+/// The ProxyCommand value for a plain jump host ("user@host:port"): the same
+/// OpenSSH client with the legacy options, `-l` when the jump has a user, and
+/// `-W` to the session's own host and port. None when the text is anything
+/// else (several hops, IPv6, characters a shell or ssh would read as syntax);
+/// those keep `-J`. ssh expands `%` tokens in a ProxyCommand, so a `%` in the
+/// program path is doubled.
+fn jump_proxy_command(jump: &str, program: &str) -> Option<String> {
+    let (user, host, port) = crate::sftp::parse_jump(jump)?;
+    if program.is_empty() || program.contains('"') || !plain_jump_name(&host) {
+        return None;
+    }
+    let mut proxy = format!("\"{}\"", program.replace('%', "%%"));
+    for opt in LEGACY_ALGORITHMS {
+        proxy.push_str(" -o ");
+        proxy.push_str(opt);
+    }
+    if let Some(user) = &user {
+        if !plain_jump_name(user) {
+            return None;
+        }
+        proxy.push_str(" -l ");
+        proxy.push_str(user);
+    }
+    proxy.push_str(&format!(" -p {port} -W [%h]:%p {host}"));
+    Some(proxy)
+}
+
+/// Says true when a jump host name or user has only ASCII letters, digits and
+/// `.`, `_`, `-`, `+`, and does not start with `-`. Nothing here is a shell
+/// or ssh metacharacter. `\` and `@` are left out: a shell reads `\` as an
+/// escape, and a user with `@` is rare enough to keep `-J` for it.
+fn plain_jump_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
 }
 
 #[cfg(test)]
@@ -661,26 +705,83 @@ mod tests {
         assert_eq!(direct.encode(), " #109#0%h%22%u%%");
     }
 
+    const SSH: &str = r"C:\Windows\System32\OpenSSH\ssh.exe";
+
+    /// The legacy options as one string, the way `jump_proxy_command` writes them.
+    fn legacy_options() -> String {
+        LEGACY_ALGORITHMS.map(|o| format!("-o {o}")).join(" ")
+    }
+
     #[test]
-    fn ssh_args_with_jump_host() {
-        let args = ssh_args("10.1.0.5", 22, "root", "", "", "admin@gw:2222");
-        let at = args.iter().position(|a| a == "-J").expect("-J");
-        assert_eq!(args[at + 1], "admin@gw:2222");
+    fn jump_host_goes_through_a_proxy_command_with_the_legacy_options() {
+        let args = ssh_args("10.1.0.5", 22, "root", "", "", "admin@gw:2222", SSH);
+        let proxy = format!("\"{SSH}\" {} -l admin -p 2222 -W [%h]:%p gw", legacy_options());
+        let at = args.iter().position(|a| a.starts_with("ProxyCommand=")).expect("ProxyCommand");
+        assert_eq!(args[at - 1], "-o");
+        assert_eq!(args[at], format!("ProxyCommand={proxy}"));
+        assert!(!args.iter().any(|a| a == "-J"));
         assert_eq!(args.last().unwrap(), "root@10.1.0.5");
-        assert!(!ssh_args("h", 22, "", "", "", "-oProxyCommand=x").iter().any(|a| a == "-J"));
+    }
+
+    #[test]
+    fn jump_host_without_user_takes_no_l_and_uses_its_port() {
+        let args = ssh_args("10.1.0.5", 22, "", "", "", "gw:2222", SSH);
+        let proxy = format!("\"{SSH}\" {} -p 2222 -W [%h]:%p gw", legacy_options());
+        assert!(args.contains(&format!("ProxyCommand={proxy}")), "{args:?}");
+        assert!(!args.iter().any(|a| a == "-l" || a == "-J"));
+        let plain = ssh_args("10.1.0.5", 22, "", "", "", "gw", SSH);
+        assert!(plain.contains(&format!("ProxyCommand=\"{SSH}\" {} -p 22 -W [%h]:%p gw", legacy_options())));
+    }
+
+    #[test]
+    fn jump_text_that_is_not_plain_keeps_j() {
+        for jump in ["a,b", "[::1]:2222", "a,b@h:2"] {
+            let args = ssh_args("10.1.0.5", 22, "", "", "", jump, SSH);
+            let at = args.iter().position(|a| a == "-J").unwrap_or_else(|| panic!("-J for {jump}"));
+            assert_eq!(args[at + 1], jump);
+            assert!(!args.iter().any(|a| a.starts_with("ProxyCommand=")), "{jump}");
+        }
+    }
+
+    #[test]
+    fn injected_jump_text_never_reaches_the_proxy_command() {
+        for bad in ["h -o X=y", "h\"&calc", "u%h@x", "h;calc", "h%p", "u\\x@h", "a@b@h", "-oProxyCommand=x"] {
+            let args = ssh_args("10.1.0.5", 22, "", "", "", bad, SSH);
+            assert!(!args.iter().any(|a| a.starts_with("ProxyCommand=")), "{bad}: {args:?}");
+            assert!(!args.contains(&"X=y".to_string()), "{bad}: {args:?}");
+        }
+        // Text that starts with '-' is dropped, as before.
+        let args = ssh_args("h", 22, "", "", "", "-oProxyCommand=x", SSH);
+        assert!(!args.iter().any(|a| a == "-J"));
+        // Text with a space is passed to -J as one argument, as before.
+        let args = ssh_args("h", 22, "", "", "", "h -o X=y", SSH);
+        let at = args.iter().position(|a| a == "-J").expect("-J");
+        assert_eq!(args[at + 1], "h -o X=y");
+    }
+
+    #[test]
+    fn program_path_is_quoted_and_percent_doubled() {
+        let spaced = r"C:\Program Files\OpenSSH\ssh.exe";
+        let args = ssh_args("10.1.0.5", 22, "", "", "", "gw", spaced);
+        assert!(args.contains(&format!("ProxyCommand=\"{spaced}\" {} -p 22 -W [%h]:%p gw", legacy_options())));
+        let pct = ssh_args("10.1.0.5", 22, "", "", "", "gw", r"C:\50%\ssh.exe");
+        assert!(pct.contains(&format!("ProxyCommand=\"C:\\50%%\\ssh.exe\" {} -p 22 -W [%h]:%p gw", legacy_options())));
+        // A quote cannot be written in the value, so such a program keeps -J.
+        let quoted = ssh_args("10.1.0.5", 22, "", "", "", "gw", "a\"b");
+        assert!(quoted.iter().any(|a| a == "-J") && !quoted.iter().any(|a| a.starts_with("ProxyCommand=")));
     }
 
     #[test]
     fn ssh_args_plain_host() {
         assert_eq!(
-            ssh_args("10.0.0.1", 22, "", "", "", ""),
+            ssh_args("10.0.0.1", 22, "", "", "", "", SSH),
             ["-p", "22", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "-o", "MACs=+hmac-sha1,hmac-sha1-96", "10.0.0.1"]
         );
     }
 
     #[test]
     fn ssh_args_with_user_port() {
-        let args = ssh_args("10.0.0.1", 2222, "root", "", "", "");
+        let args = ssh_args("10.0.0.1", 2222, "root", "", "", "", SSH);
         assert_eq!(args[1], "2222");
         assert_eq!(args.last().unwrap(), "root@10.0.0.1");
         assert!(!args.iter().any(|a| a == "-t" || a == "-i"));
@@ -689,7 +790,7 @@ mod tests {
     #[test]
     fn ssh_args_with_key_and_command() {
         assert_eq!(
-            ssh_args("h", 22, "bob", "C:\\keys\\id", "top", ""),
+            ssh_args("h", 22, "bob", "C:\\keys\\id", "top", "", SSH),
             [
                 "-p", "22", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o",
                 "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "-o", "MACs=+hmac-sha1,hmac-sha1-96", "-i", "C:\\keys\\id", "-t", "bob@h", "top"
@@ -700,7 +801,7 @@ mod tests {
     #[test]
     fn ssh_args_command_without_user() {
         assert_eq!(
-            ssh_args("h", 2022, "", "", "uptime", ""),
+            ssh_args("h", 2022, "", "", "uptime", "", SSH),
             [
                 "-p", "2022", "-o", "ServerAliveInterval=60", "-o", "ConnectTimeout=15", "-o",
                 "StrictHostKeyChecking=accept-new", "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1", "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa", "-o", "Ciphers=+aes128-cbc,aes256-cbc,3des-cbc", "-o", "MACs=+hmac-sha1,hmac-sha1-96", "-t", "h", "uptime"
@@ -718,7 +819,7 @@ mod tests {
         }
         let out = std::process::Command::new(ssh)
             .arg("-G")
-            .args(ssh_args("10.0.0.1", 2222, "root", "", "", ""))
+            .args(ssh_args("10.0.0.1", 2222, "root", "", "", "", SSH))
             .output()
             .expect("run ssh.exe -G");
         let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -727,6 +828,26 @@ mod tests {
         for want in ["port 2222", "user root", "hostname 10.0.0.1"] {
             assert!(lines.contains(&want), "missing `{want}` in ssh -G output:\n{text}");
         }
+    }
+
+    /// The jump host's ProxyCommand as the real client reads it back. `-G`
+    /// prints the resolved config and makes no connection; `-F NUL` keeps the
+    /// developer's own ~/.ssh/config out of it.
+    #[test]
+    fn jump_proxy_command_reads_back_with_openssh() {
+        let ssh = std::path::Path::new(r"C:\Windows\System32\OpenSSH\ssh.exe");
+        if !ssh.exists() {
+            return;
+        }
+        let out = std::process::Command::new(ssh)
+            .args(["-G", "-F", "NUL"])
+            .args(ssh_args("10.0.0.1", 6622, "root", "", "", "admin@gw:2222", SSH))
+            .output()
+            .expect("run ssh.exe -G");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success(), "ssh -G failed: {}", String::from_utf8_lossy(&out.stderr));
+        let want = format!("proxycommand \"{SSH}\" {} -l admin -p 2222 -W [%h]:%p gw", legacy_options());
+        assert!(text.lines().any(|l| l.trim() == want), "missing `{want}` in ssh -G output:\n{text}");
     }
 
     /// What an old Sun_SSH 1.1 server offers. Each list OpenSSH ends up with
@@ -746,7 +867,7 @@ mod tests {
         ];
         let out = std::process::Command::new(ssh)
             .arg("-G")
-            .args(ssh_args("10.0.0.1", 6622, "root", "", "", ""))
+            .args(ssh_args("10.0.0.1", 6622, "root", "", "", "", SSH))
             .output()
             .expect("run ssh.exe -G");
         let text = String::from_utf8_lossy(&out.stdout).to_string();
