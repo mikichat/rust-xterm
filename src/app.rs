@@ -303,7 +303,8 @@ enum Body {
         /// A restart writes to the same file, so the session stays in one place.
         log_path: Option<PathBuf>,
         /// Logins of this terminal whose password is saved (encrypted); each
-        /// is typed once at its password prompt (`auto_login`).
+        /// is typed once at its login prompt (`auto_login`), never at a prompt
+        /// that asks for a new password.
         auto_pw: Vec<AutoLogin>,
     },
     Sftp {
@@ -1403,7 +1404,8 @@ impl App {
                     }
                 } else if let Some(t) = term {
                     t.poll_stopped();
-                    // A saved password is typed once at its own login prompt.
+                    // A saved password is typed once at its own login prompt, never
+                    // at a prompt that asks for a new password.
                     if !t.stopped && auto_pw.iter().any(|l| !l.sent) {
                         auto_login(t, auto_pw);
                     }
@@ -2274,25 +2276,95 @@ fn remote_target(host: &str, port: u16, user: &str, key_file: &str, jump: &str) 
     }
 }
 
-/// Says true when the last line of the terminal asks for a password.
+/// Says true when the last line of the terminal asks for a password, in
+/// English or in Korean.
+///
+/// The English rule is the original one: a line ending with `password:` or
+/// naming a login with `'s password:`. The Korean rule is wide: a line that
+/// ends with a colon (ASCII or full-width `：`) and names `암호` or `비밀번호`,
+/// so `새암호:`, `암호 변경:` and `암호를 입력하십시오:` count too. Which of
+/// them gets the saved password is a narrower question (`pick_auto_login`).
+///
+/// A new-password prompt is still a password prompt here: what is typed is
+/// a password and never leaves its terminal. Only the saved password is kept
+/// back from it (`is_new_password_prompt`).
 ///
 /// This looks at the prompt only. The file browser is needed to keep the
 /// password for later, not to recognise it, so a terminal without a browser
 /// still knows its bytes are a password.
 pub fn is_password_prompt(line: &str) -> bool {
     let line = line.to_lowercase();
-    line.trim_end().ends_with("password:") || line.contains("'s password:")
+    let line = line.trim_end();
+    if line.ends_with("password:") || line.contains("'s password:") {
+        return true;
+    }
+    (line.ends_with(':') || line.ends_with('：')) && (line.contains("암호") || line.contains("비밀번호"))
 }
 
-/// While the terminal shows a password prompt, keep what is typed so the
-/// file sidebar can log in to the same server without asking again.
+/// The question of a prompt line, without the login in front of it:
+/// "(user@host) ...", "user@host's ..." or "user@host ...".
+fn prompt_text(line: &str) -> &str {
+    let l = line.trim();
+    if let Some(r) = l.strip_prefix('(') {
+        return match r.find(')') {
+            // OpenSSH adds the login itself, so it is there twice when the
+            // server's own prompt names it too.
+            Some(i) if r[..i].contains('@') => prompt_text(&r[i + 1..]),
+            _ => l,
+        };
+    }
+    let first = l.split_whitespace().next().unwrap_or("");
+    if first.contains('@') {
+        &l[first.len()..]
+    } else {
+        l
+    }
+}
+
+/// Says true when `line` is just the Korean login question: "암호:" or
+/// "비밀번호:", maybe with a login in front and a space before the colon.
+pub fn is_korean_login_prompt(line: &str) -> bool {
+    let text = prompt_text(line).replace('：', ":");
+    text.strip_suffix(':').is_some_and(|q| matches!(q.trim(), "암호" | "비밀번호"))
+}
+
+/// The words of a prompt that asks for a new password or asks for it again:
+/// "New password:", "Retype new password:", "Re-enter password:",
+/// "Password again:", "Confirm password:".
+const NEW_PASSWORD_WORDS: [&str; 5] = ["new", "retype", "re-enter", "again", "confirm"];
+
+/// The same in Korean. These are looked for anywhere in the question, because
+/// Korean prompts are also written without spaces ("새암호:").
+const NEW_PASSWORD_WORDS_KO: [&str; 5] = ["새", "다시", "재입력", "확인", "변경"];
+
+/// Says true when the prompt text of `line` asks for a new password or asks
+/// for it again, so the saved password must not be typed there. The caller
+/// first makes sure the line is a password prompt (`is_password_prompt`).
 ///
-/// Says true when the typed bytes were a password. A password belongs to one
-/// terminal only, so it is never sent to the other terminals.
+/// The login in front of the prompt is dropped first (`prompt_text`), so a
+/// user or host that contains one of the words ("new@h's password:",
+/// "(confirm@new-db) 암호:") is not a new-password prompt. English is matched
+/// word by word, so "renew" is not "new".
+pub fn is_new_password_prompt(line: &str) -> bool {
+    let text = prompt_text(line).to_lowercase();
+    NEW_PASSWORD_WORDS_KO.iter().any(|w| text.contains(w))
+        || text
+            .split(|c: char| !c.is_alphanumeric() && c != '-')
+            .any(|word| NEW_PASSWORD_WORDS.contains(&word.trim_matches('-')))
+}
+
+/// While the terminal shows a password prompt (English or Korean), keep what
+/// is typed so the file sidebar can log in to the same server without asking
+/// again.
 ///
-/// The password is recognised from the prompt alone. The file browser is only
-/// needed to keep the password for the next time, so a terminal without a
-/// browser still recognises its password and keeps it back.
+/// Says true when the typed bytes were a password, new-password prompts
+/// included. A password belongs to one terminal only, so it is never sent to
+/// the other terminals.
+///
+/// The password is recognised from the prompt alone (`is_password_prompt`).
+/// The file browser is only needed to keep the password for the next time, so
+/// a terminal without a browser still recognises its password and keeps it
+/// back.
 pub fn capture_password(
     t: &Terminal,
     buf: &mut Option<String>,

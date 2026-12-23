@@ -39,13 +39,19 @@ pub(super) fn auto_logins(host: &str, port: u16, user: &str, jump: &str) -> Vec<
     out
 }
 
-/// "root@h's password:" or "(root@h) Password:" → ("root", "h").
+/// "root@h's password:", "root@h's 암호:" or "(root@h) Password:" → ("root", "h").
 fn prompt_login(line: &str) -> Option<(String, String)> {
     let l = line.trim();
     let who = if let Some(rest) = l.strip_prefix('(') {
         rest.split(')').next()?
     } else {
-        let at = l.to_lowercase().find("'s password:")?;
+        // English servers say "user@host's password:"; Korean servers keep
+        // the possessive and say "user@host's 암호:" (or "비밀번호:").
+        let lower = l.to_ascii_lowercase();
+        let at = lower
+            .find("'s password:")
+            .or_else(|| lower.find("'s 암호"))
+            .or_else(|| lower.find("'s 비밀번호"))?;
         l[..at].split_whitespace().last()?
     };
     let (u, h) = who.rsplit_once('@')?;
@@ -53,9 +59,16 @@ fn prompt_login(line: &str) -> Option<(String, String)> {
 }
 
 /// Which saved login the password prompt `line` asks for. A prompt that
-/// names no login gets the first one not typed yet.
+/// names no login gets the first one not typed yet. A prompt that asks for
+/// a new password (changing it or asking again) gets none, so a saved
+/// password is never typed into one. A Korean prompt must be the plain login
+/// question (`is_korean_login_prompt`): `is_password_prompt` is wide there.
 fn pick_auto_login(line: &str, logins: &[AutoLogin]) -> Option<usize> {
-    if !is_password_prompt(line) {
+    if !is_password_prompt(line) || is_new_password_prompt(line) {
+        return None;
+    }
+    let english = line.to_lowercase().contains("password:");
+    if !english && !is_korean_login_prompt(line) {
         return None;
     }
     match prompt_login(line) {
@@ -64,7 +77,8 @@ fn pick_auto_login(line: &str, logins: &[AutoLogin]) -> Option<usize> {
     }
 }
 
-/// Types a saved password at the terminal's login prompt, once per login.
+/// Types a saved password at the terminal's login prompt, once per login,
+/// and never at a prompt that asks for a new password.
 pub(super) fn auto_login(t: &mut Terminal, logins: &mut [AutoLogin]) {
     let Some(i) = pick_auto_login(&t.cursor_line(), logins) else { return };
     logins[i].sent = true;
@@ -199,5 +213,109 @@ mod tests {
         // A password is never typed twice.
         logins[1].sent = true;
         assert_eq!(pick_auto_login("root@10.1.0.5's password: ", &logins), None);
+    }
+
+    /// A Korean server names the login in the same two forms ("(root@h) 암호:"
+    /// and "root@h's 암호:"), and a prompt without a name gets the first login
+    /// not typed yet, just like an English one.
+    #[test]
+    fn auto_login_matches_korean_prompts() {
+        let mut logins = vec![login("admin", "gw.example.com"), login("root", "10.1.0.5")];
+        assert_eq!(pick_auto_login("(root@10.1.0.5) 암호: ", &logins), Some(1));
+        assert_eq!(pick_auto_login("root@10.1.0.5's 암호:", &logins), Some(1));
+        assert_eq!(pick_auto_login("(admin@gw.example.com) 암호: ", &logins), Some(0));
+        assert_eq!(pick_auto_login("admin@gw.example.com's 암호: ", &logins), Some(0));
+        // A space before the colon, a full-width colon and "비밀번호" are
+        // still the same login prompt.
+        assert_eq!(pick_auto_login("(root@10.1.0.5) 암호 : ", &logins), Some(1));
+        assert_eq!(pick_auto_login("root@10.1.0.5's 암호：", &logins), Some(1));
+        assert_eq!(pick_auto_login("root@10.1.0.5's 비밀번호: ", &logins), Some(1));
+        // The server's own prompt may name the login a second time.
+        assert_eq!(pick_auto_login("(root@10.1.0.5) (root@10.1.0.5) 암호: ", &logins), Some(1));
+        assert_eq!(pick_auto_login("(root@10.1.0.5) (root@10.1.0.5) 새암호: ", &logins), None);
+        // A prompt about another user or host is not this login.
+        assert_eq!(pick_auto_login("bob@10.1.0.5's 암호: ", &logins), None);
+        assert_eq!(pick_auto_login("(bob@10.1.0.5) 암호: ", &logins), None);
+        assert_eq!(pick_auto_login("(root@10.1.0.9) 암호: ", &logins), None);
+        // A prompt that names nobody gets the first login not typed yet.
+        assert_eq!(pick_auto_login("암호: ", &logins), Some(0));
+        logins[0].sent = true;
+        assert_eq!(pick_auto_login("비밀번호: ", &logins), Some(1));
+        // A password is never typed twice.
+        logins[1].sent = true;
+        assert_eq!(pick_auto_login("(root@10.1.0.5) 암호: ", &logins), None);
+        assert_eq!(pick_auto_login("암호: ", &logins), None);
+    }
+
+    /// A prompt that asks for a new password, or asks for it again, is still
+    /// a password prompt but the saved password is not typed there.
+    #[test]
+    fn auto_login_skips_new_password_prompts() {
+        let logins = vec![login("admin", "gw.example.com"), login("root", "10.1.0.5")];
+        for line in [
+            "New password: ",
+            "(root@10.1.0.5) New password: ",
+            "root@10.1.0.5's New password: ",
+            "Retype new password: ",
+            "root@10.1.0.5's Retype new password: ",
+            "Confirm password: ",
+            "Confirm new password: ",
+            "root@10.1.0.5's Re-enter password: ",
+            "새 암호: ",
+            "(root@10.1.0.5) 새 암호: ",
+            "root@10.1.0.5's 새 암호: ",
+            "새 암호 다시 입력: ",
+            "root@10.1.0.5's 새 암호 다시 입력: ",
+            "비밀번호 확인: ",
+            "root@10.1.0.5's 비밀번호 확인: ",
+            "비밀번호 재입력: ",
+            "root@10.1.0.5's 비밀번호 재입력: ",
+            "새암호: ",
+            "(root@10.1.0.5) 새비밀번호: ",
+            "비밀번호확인: ",
+            "(root@10.1.0.5) 암호 변경: ",
+            "비밀번호 변경: ",
+        ] {
+            assert!(crate::app::is_password_prompt(line), "still a password prompt: {line}");
+            assert!(crate::app::is_new_password_prompt(line), "asks for a new password: {line}");
+            assert_eq!(pick_auto_login(line, &logins), None, "no auto login: {line}");
+        }
+    }
+
+    /// Korean lines that mention a password but are not the plain login
+    /// question: what is typed stays in the terminal, nothing is filled in.
+    #[test]
+    fn auto_login_needs_the_plain_korean_question() {
+        let logins = vec![login("root", "10.1.0.5")];
+        for line in ["암호를 입력하십시오: ", "기존 로그인 암호 입력: ", "암호 파일 경로: ", "[sudo] root의 암호: "] {
+            assert!(crate::app::is_password_prompt(line), "{line}");
+            assert_eq!(pick_auto_login(line, &logins), None, "{line}");
+        }
+    }
+
+    /// A login whose own name contains a word of a new-password prompt ("new",
+    /// "confirm", "새") is still an ordinary login and gets its saved password.
+    #[test]
+    fn auto_login_keeps_logins_named_like_new_password_words() {
+        let logins = vec![login("new", "h"), login("confirm", "new-db"), login("새", "host")];
+        assert!(!crate::app::is_new_password_prompt("new@h's password: "));
+        assert!(!crate::app::is_new_password_prompt("(confirm@new-db) 암호: "));
+        assert_eq!(pick_auto_login("new@h's password: ", &logins), Some(0));
+        assert_eq!(pick_auto_login("(confirm@new-db) 암호: ", &logins), Some(1));
+        assert_eq!(pick_auto_login("새@host's 암호: ", &logins), Some(2));
+        // But a prompt that really asks for a new password gets nothing.
+        assert_eq!(pick_auto_login("(confirm@new-db) 새 암호: ", &logins), None);
+        assert_eq!(pick_auto_login("(new@h) New password: ", &logins), None);
+    }
+
+    #[test]
+    fn prompt_login_reads_korean_possessive_prompts() {
+        let root = Some(("root".to_string(), "10.1.0.5".to_string()));
+        assert_eq!(prompt_login("root@10.1.0.5's password: "), root);
+        assert_eq!(prompt_login("root@10.1.0.5's 암호:"), root);
+        assert_eq!(prompt_login("root@10.1.0.5's 암호 : "), root);
+        assert_eq!(prompt_login("root@10.1.0.5's 암호："), root);
+        assert_eq!(prompt_login("root@10.1.0.5's 비밀번호: "), root);
+        assert_eq!(prompt_login("(root@10.1.0.5) 암호: "), root);
     }
 }

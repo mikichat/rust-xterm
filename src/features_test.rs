@@ -394,6 +394,99 @@ fn a_password_is_recognised_without_a_file_browser() {
 }
 
 #[test]
+fn korean_password_prompts_are_recognised_without_a_file_browser() {
+    // A Korean server asks for the password as "암호" or "비밀번호", with an
+    // ASCII or full-width colon, and sometimes a space before the colon.
+    assert!(crate::app::is_password_prompt("(root@10.1.0.5) 암호: "));
+    assert!(crate::app::is_password_prompt("root@10.1.0.5's 암호:"));
+    assert!(crate::app::is_password_prompt("암호:"));
+    assert!(crate::app::is_password_prompt("비밀번호: "));
+    assert!(crate::app::is_password_prompt("암호："));
+    assert!(crate::app::is_password_prompt("암호 :"));
+    assert!(crate::app::is_password_prompt("비밀번호 : "));
+    // A prompt that asks for a new password, or asks again, is still a
+    // password prompt.
+    assert!(crate::app::is_password_prompt("새 암호:"));
+    assert!(crate::app::is_password_prompt("새 암호 다시 입력:"));
+    assert!(crate::app::is_password_prompt("비밀번호 확인:"));
+    assert!(crate::app::is_password_prompt("비밀번호 재입력:"));
+    assert!(crate::app::is_password_prompt("새암호:"));
+    assert!(crate::app::is_password_prompt("비밀번호 변경:"));
+    assert!(crate::app::is_password_prompt("(root@10.1.0.5) 암호 변경: "));
+    assert!(crate::app::is_password_prompt("New password:"));
+    assert!(crate::app::is_password_prompt("Retype new password:"));
+    // Asking again or to confirm is only a password prompt when the line
+    // names a password.
+    assert!(!crate::app::is_password_prompt("다시 입력:"));
+    assert!(!crate::app::is_password_prompt("재입력:"));
+    assert!(!crate::app::is_password_prompt("확인:"));
+    // A shell line that merely prints the word is not a prompt.
+    assert!(!crate::app::is_password_prompt("root@h:~# echo 암호"));
+    // In multi-execution mode the password typed at a Korean prompt stays in
+    // its own terminal, like one typed at an English prompt.
+    let is_password = crate::app::is_password_prompt("(root@10.1.0.5) 암호: ");
+    let route = crate::routing::input_targets(
+        1,
+        &[0, 1, 2],
+        crate::routing::Input {
+            multi_exec: true,
+            is_password,
+            ..Default::default()
+        },
+    );
+    assert_eq!(route.targets, vec![1], "only the terminal in front");
+}
+
+#[test]
+fn a_new_password_prompt_is_told_apart_from_a_login_prompt() {
+    // English and Korean prompts that ask for a new password, or ask for it
+    // again, are new-password prompts.
+    for line in [
+        "New password:",
+        "(root@10.1.0.5) New password: ",
+        "Retype new password:",
+        "Re-enter password:",
+        "Password again:",
+        "Confirm password:",
+        "root@10.1.0.5's Retype new password: ",
+        "root@h's password again:",
+        "새 암호:",
+        "(root@10.1.0.5) 새 암호: ",
+        "새 암호 다시 입력:",
+        "비밀번호 확인:",
+        "비밀번호 재입력:",
+        "비밀번호 변경:",
+        "새암호:",
+        "(root@10.1.0.5) 새비밀번호: ",
+    ] {
+        assert!(crate::app::is_new_password_prompt(line), "{line}");
+    }
+    // The login in front of the prompt is not part of the question: a user
+    // or host that contains one of the words is an ordinary login prompt.
+    for line in [
+        "root@10.1.0.5's password:",
+        "(root@10.1.0.5) 암호: ",
+        "root@10.1.0.5's 암호:",
+        "암호:",
+        "비밀번호: ",
+        "new@h's password:",
+        "root@new-host's password:",
+        "(new@h) 암호: ",
+        "(confirm@new-db) 암호:",
+        "confirm@h's password:",
+        "renew@h's password:",
+        "Renew password:",
+        "새@h's password:",
+        "(root@새-host) 암호:",
+        "root@new password:",
+        "root@확인 암호:",
+        "",
+    ] {
+        assert!(!crate::app::is_new_password_prompt(line), "{line}");
+    }
+}
+
+#[test]
 fn a_slow_paste_lets_the_lines_out_one_after_the_other() {
     // The first line goes out at once, the next one waits for the delay.
     let now = 100.0;
